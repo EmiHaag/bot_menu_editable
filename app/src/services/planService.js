@@ -25,4 +25,12 @@ async function verificarPlanPremium(comercioId) {
     return premium;
 }
 
-module.exports = { verificarPlanPremium };
+/**
+ * Invalida el cache de plan premium de un comercio (tras un cambio de plan).
+ * @param {string} comercioId
+ */
+function invalidarPlanPremium(comercioId) {
+    if (comercioId) cache.del(`plan_premium_${comercioId}`);
+}
+
+module.exports = { verificarPlanPremium, invalidarPlanPremium };

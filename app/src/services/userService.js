@@ -249,6 +249,7 @@ class UserService {
         try {
             await sql`UPDATE users SET plan = ${normalized} WHERE id_cliente = ${idCliente}`;
             cache.del(`user_by_id_${idCliente}`);
+            this.clearCache();
             return true;
         } catch (error) {
             console.error('[UserService] Error updating plan:', error.message);

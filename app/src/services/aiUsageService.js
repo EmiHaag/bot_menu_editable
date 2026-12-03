@@ -48,9 +48,11 @@ function _shiftDays(daysAgo) {
 async function getTokensUsed(idCliente, activadoEn) {
     if (!sql || !idCliente) return 0;
     try {
-        const since = _shiftDays(WINDOW_DAYS - 1);
-        const windowStart = activadoEn ? _diaKey(new Date(activadoEn)) : _diaKey(since);
-        const today = _diaKey();
+        const cutoff = _diaKey(_shiftDays(WINDOW_DAYS - 1));
+        const activacion = activadoEn ? _diaKey(new Date(activadoEn)) : cutoff;
+        // Ventana rodante de 30 días: nunca empieza antes de la activación,
+        // pero sí se corre hacia adelante una vez pasados los 30 días.
+        const windowStart = activacion > cutoff ? activacion : cutoff;
         const rows = await sql`
             SELECT COALESCE(SUM(tokens_used), 0) AS total
             FROM ai_usage
@@ -110,11 +112,43 @@ process.on('exit', () => flushTokens());
 process.on('SIGINT', () => { flushTokens(); process.exit(0); });
 process.on('SIGTERM', () => { flushTokens(); process.exit(0); });
 
+/**
+ * Resetea el consumo de tokens de un cliente: borra su historial en ai_usage
+ * (todas las ventanas) y descarta lo acumulado en el buffer en memoria que aún
+ * no se hizo flush. Pensado para uso administrativo.
+ * @param {string} idCliente
+ * @returns {Promise<{ok: boolean, deleted: number}>}
+ */
+async function resetTokens(idCliente) {
+    if (!sql || !idCliente) return { ok: false, deleted: 0 };
+    try {
+        const rows = await sql`
+            DELETE FROM ai_usage
+            WHERE id_cliente = ${idCliente}
+            RETURNING dia
+        `;
+        let bufferCleared = 0;
+        for (const key of Array.from(tokenBuffer.keys())) {
+            if (key.startsWith(`${idCliente}:`)) {
+                tokenBuffer.delete(key);
+                bufferCleared++;
+            }
+        }
+        const deleted = (rows ? rows.length : 0) + bufferCleared;
+        console.log(`[AIUsageService] Tokens reseteados para ${idCliente} (filas: ${rows ? rows.length : 0}, buffer: ${bufferCleared})`);
+        return { ok: true, deleted };
+    } catch (err) {
+        console.error('[AIUsageService] Error resetTokens:', err.message);
+        return { ok: false, deleted: 0 };
+    }
+}
+
 module.exports = {
     ensureTable,
     getTokensUsed,
     addTokens,
     flushTokens,
+    resetTokens,
     LIMIT_TOKENS,
     WINDOW_DAYS
 };

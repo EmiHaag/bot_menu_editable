@@ -165,6 +165,9 @@ class Dashboard {
             try {
                 const clients = await userService.getUsers();
                 const filteredClients = clients.filter(c => c.idCliente !== 'admin');
+                const bannerHtml = req.query.tokensReset
+                    ? '<div style="margin-top:16px;padding:12px 16px;border-radius:8px;background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;font-weight:600;">Tokens del cliente reseteados a 0.</div>'
+                    : '';
                 
                 let rowsHtml = filteredClients.map(client => `
                     <tr>
@@ -178,6 +181,7 @@ class Dashboard {
                             <a href="/app/?botId=${client.idCliente}" class="btn-action btn-action-blue" title="Ver Menú">${icon('eye', 'w-4 h-4 inline')} Menú</a>
                             <a href="/app/pedidos/${client.idCliente}" target="_blank" class="btn-action btn-action-green" title="Ver Pedidos">${icon('documentText', 'w-4 h-4 inline')} Pedidos</a>
                             <button onclick="openPlanModal('${client.idCliente}', '${client.plan === 'premium' ? 'premium' : 'estandar'}')" class="btn-action btn-action-blue" title="Cambiar plan">${icon('cog6Tooth', 'w-4 h-4 inline')} Plan</button>
+                            <button onclick="resetTokens('${client.idCliente}')" class="btn-action btn-action-blue" title="Resetear tokens IA">${icon('arrowPath', 'w-4 h-4 inline')} Tokens</button>
                             <button onclick="deleteClient('${client.idCliente}')" class="btn-action btn-action-red" title="Borrar cliente">${icon('xCircle', 'w-4 h-4 inline')} Borrar</button>
                         </td>
                     </tr>
@@ -231,6 +235,7 @@ class Dashboard {
                         </style>
                     </head>
                     <body>
+                        ${bannerHtml}
                         <div class="header">
                             <div style="display: flex; align-items: center; gap: 15px; flex-wrap: wrap;">
                                 <a href="/" style="display:block;"><img src="/img/wamenu_logo_name.png" alt="WaMenu" style="width:100%;max-width:8em;height:auto;object-fit:contain;"></a>
@@ -352,6 +357,15 @@ class Dashboard {
                                     window.location.href = '/app/admin/delete-client/' + id;
                                 }
                             }
+                            function resetTokens(id) {
+                                if (confirm('¿Resetear el consumo de tokens IA de ' + id + '? Su contador volverá a 0.')) {
+                                    var form = document.createElement('form');
+                                    form.method = 'POST';
+                                    form.action = '/app/admin/reset-tokens/' + id;
+                                    document.body.appendChild(form);
+                                    form.submit();
+                                }
+                            }
                         </script>
                     </body>
                     </html>
@@ -439,10 +453,26 @@ class Dashboard {
 
             try {
                 await userService.updatePlan(idCliente, plan);
+                require('../services/planService').invalidarPlanPremium(idCliente);
                 res.redirect('/app/admin?planUpdated=1');
             } catch (error) {
                 console.error('Error updating plan:', error);
                 res.status(500).send('Error al actualizar el plan');
+            }
+        });
+
+        router.post('/admin/reset-tokens/:id', async (req, res) => {
+            if (req.user.idCliente !== 'admin') return res.status(403).send('Acceso denegado');
+            const id = req.params.id;
+            if (!id) return res.status(400).send('Falta idCliente');
+
+            try {
+                const result = await aiUsageService.resetTokens(id);
+                if (!result.ok) return res.status(500).send('No se pudieron resetear los tokens');
+                res.redirect('/app/admin?tokensReset=1');
+            } catch (error) {
+                console.error('Error resetting tokens:', error);
+                res.status(500).send('Error al resetear los tokens');
             }
         });
 
@@ -1163,15 +1193,30 @@ class Dashboard {
             }
 
             const depthMap = {};
+            const ancestorsMap = {};
+            const childrenCount = {};
+            menuData.forEach(n => {
+                if (n.parentId) childrenCount[n.parentId] = (childrenCount[n.parentId] || 0) + 1;
+            });
             menuData.forEach(n => {
                 let d = 0, cur = n, guard = 0;
+                const ancestors = [];
                 while (cur.parentId && cur.parentId !== 'root' && guard < 20) {
                     d++;
                     cur = menuData.find(p => p.id === cur.parentId) || {};
+                    if (cur && cur.id) ancestors.push(cur.id);
                     guard++;
                 }
                 depthMap[n.id] = d;
+                ancestorsMap[n.id] = ancestors.filter(Boolean);
             });
+            // Nodos plegables: categorías (hijos de root, depth 0) y sus
+            // subcategorías (depth 1) que tengan hijos. Los más profundos se
+            // ocultan/muestran junto con su ancestro plegable.
+            const toggleIds = menuData
+                .filter(n => n.id !== 'root' && (childrenCount[n.id] || 0) > 0 && (depthMap[n.id] || 0) <= 1)
+                .map(n => n.id);
+            const toggleSet = new Set(toggleIds);
 
             let rowsHtml = menuData.map((node, idx) => {
                 let displayTrigger = node.trigger;
@@ -1211,6 +1256,10 @@ class Dashboard {
                         ? `<div><span style="color: #999; font-size: 11px; font-style: italic;">[${parentTitle}]</span><br><span class="connector" style="color: #999;">${connector}</span><b>${displayTrigger}</b></div>`
                         : `<span class="connector" style="color: #999;">${connector}</span><b>${displayTrigger}</b>`)
                     : `<b>${displayTrigger}</b>`;
+                const ancestorAttr = (ancestorsMap[node.id] || []).join(' ');
+                const toggleHtml = toggleSet.has(node.id)
+                    ? `<button type="button" class="tree-toggle" data-toggle="${node.id}" onclick="toggleTree(this)" aria-label="Expandir/colapsar" title="Expandir/colapsar">▸</button>`
+                    : `<span class="tree-toggle-spacer"></span>`;
 
                 const sinFuncion = esPremiumPlan && (!node.funcion || !String(node.funcion).trim());
 
@@ -1229,8 +1278,8 @@ class Dashboard {
                 }).replace(/'/g, '&#39;');
 
                 return `
-                <tr${esPremiumPlan ? ` data-meta='${metaJson}'` : ''}${sinFuncion ? ' class="row-sin-funcion"' : ''}>
-                    <td${indent}>${triggerCell}</td>
+                <tr${esPremiumPlan ? ` data-meta='${metaJson}'` : ''}${sinFuncion ? ' class="row-sin-funcion"' : ''} data-node-id="${node.id}" data-ancestors="${ancestorAttr}" data-depth="${depth}">
+                    <td${indent}>${toggleHtml}${triggerCell}</td>
                     <td>${displayTitle}</td>
                     <td style="max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${cleanMessage}</td>
                     <td>
@@ -1319,6 +1368,32 @@ class Dashboard {
                             background-color: #e2dcff !important;
                         }
 
+                        tr.tree-hidden { display: none; }
+                        .tree-toggle {
+                            display: inline-flex;
+                            align-items: center;
+                            justify-content: center;
+                            width: 18px;
+                            height: 18px;
+                            margin-right: 4px;
+                            padding: 0;
+                            border: none;
+                            background: transparent;
+                            color: var(--text-muted);
+                            font-size: 12px;
+                            line-height: 1;
+                            cursor: pointer;
+                            vertical-align: middle;
+                            transition: transform .15s ease;
+                        }
+                        .tree-toggle:hover { color: var(--primary-color); }
+                        .tree-toggle.open { transform: rotate(90deg); }
+                        .tree-toggle-spacer {
+                            display: inline-block;
+                            width: 18px;
+                            margin-right: 4px;
+                        }
+
                         th { 
                             background: var(--bg-box); 
                             color: var(--text-muted);
@@ -1368,8 +1443,8 @@ class Dashboard {
                             margin-bottom: 8px;
                         }
                         .col-toggle-menu label {
-                            display: flex;
-                            align-items: center;
+                            display:flex;
+                            align-items:center;
                             gap: 8px;
                             font-size: 13px;
                             color: var(--text-muted);
@@ -1377,6 +1452,15 @@ class Dashboard {
                             cursor: pointer;
                         }
                         .col-toggle-menu input[type="checkbox"] { width: 15px; height: 15px; cursor: pointer; }
+                        .col-toggle-menu .ctm-sep { height:1px; background:#eee; margin:6px 0; }
+
+                        .table-compact table th,
+                        .table-compact table td { padding: 1px 4px !important; line-height: 1.1; vertical-align: middle; }
+                        .table-compact .tree-toggle,
+                        .table-compact .tree-toggle-spacer { width: 12px; height: 12px; margin-right: 2px; font-size: 10px; }
+                        .table-compact .btn-action { padding: 1px 6px !important; font-size: 10px !important; gap: 2px; height: 18px; line-height: 16px; }
+                        .table-compact .btn-action svg { width: 10px; height: 10px; }
+                        .force-hide { display: none !important; }
 
                         .toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
                             justify-content: flex-end;
@@ -2329,18 +2413,20 @@ ${helpGuideHTML}
                     <button type="button" class="col-toggle-btn" onclick="event.stopPropagation(); toggleColMenu()" title="Columnas visibles">⋮</button>
                     <div class="col-toggle-menu" id="colToggleMenu">
                         <div class="ctm-title">Ver</div>
-                        <label><input type="checkbox" checked onchange="toggleCol('precio', this.checked)"> Precio</label>
-                        <label><input type="checkbox" checked onchange="toggleCol('pedido', this.checked)"> Pedido</label>
-                        <label><input type="checkbox" checked onchange="toggleCol('cant', this.checked)"> Cant.</label>
-                        <label><input type="checkbox" checked onchange="toggleCol('fin', this.checked)"> Fin</label>
-                        <label><input type="checkbox" checked onchange="toggleCol('datos', this.checked)"> Datos</label>
-                        <label><input type="checkbox" checked onchange="toggleCol('archivo', this.checked)"> Archivo</label>
-                        <label><input type="checkbox" checked onchange="toggleCol('pagar', this.checked)"> Pagar</label>
-                        <label><input type="checkbox" checked onchange="toggleCol('redirigir', this.checked)"> Redirigir</label>
-                        <label><input type="checkbox" checked onchange="toggleCol('disp', this.checked)"> Disp.</label>
+                        <label><input type="checkbox" checked onchange="if(typeof toggleCol==='function') toggleCol('precio', this.checked)"> Precio</label>
+                        <label><input type="checkbox" checked onchange="if(typeof toggleCol==='function') toggleCol('pedido', this.checked)"> Pedido</label>
+                        <label><input type="checkbox" checked onchange="if(typeof toggleCol==='function') toggleCol('cant', this.checked)"> Cant.</label>
+                        <label><input type="checkbox" checked onchange="if(typeof toggleCol==='function') toggleCol('fin', this.checked)"> Fin</label>
+                        <label><input type="checkbox" checked onchange="if(typeof toggleCol==='function') toggleCol('datos', this.checked)"> Datos</label>
+                        <label><input type="checkbox" checked onchange="if(typeof toggleCol==='function') toggleCol('archivo', this.checked)"> Archivo</label>
+                        <label><input type="checkbox" checked onchange="if(typeof toggleCol==='function') toggleCol('pagar', this.checked)"> Pagar</label>
+                        <label><input type="checkbox" checked onchange="if(typeof toggleCol==='function') toggleCol('redirigir', this.checked)"> Redirigir</label>
+                        <label><input type="checkbox" checked onchange="if(typeof toggleCol==='function') toggleCol('disp', this.checked)"> Disp.</label>
+                        <div class="ctm-sep"></div>
+                        <label><input type="checkbox" onchange="if(typeof window.toggleCompact==='function'){try{window.toggleCompact(this.checked)}catch(e){}}"> Vista compacta</label>
                     </div>
                     <div class="table-wrap">
-                    <table>
+                    <table id="menuTable">
                         <thead>
                             <tr>
                                 <th>Disparador</th>
@@ -2877,6 +2963,9 @@ ${helpGuideHTML}
                     <script>
                         const menuData = ${JSON.stringify(menuData)};
                         const botId = "${botId}";
+                        // Árbol del editor: ids de categorías/subcategorías plegables.
+                        // Arranca colapsado por defecto (solo se ven las de primer nivel).
+                        const collapsedTree = new Set(${JSON.stringify(toggleIds)});
                         let currentParent = null;
 
                         // driveFileId de imágenes subidas en la sesión actual del modal (aún no guardadas en BD)
@@ -4392,10 +4481,132 @@ ${helpGuideJS}
                             if (menu) menu.classList.toggle('open');
                         }
 
-                        function toggleCol(col, show) {
-                            document.querySelectorAll('.col-' + col).forEach(el => {
+                        function toggleCol(col, show, persist) {
+                            document.querySelectorAll('.col-' + col).forEach(function(el) {
+                                el.classList.toggle('force-hide', !show);
                                 el.style.display = show ? '' : 'none';
                             });
+                            if (persist !== false) saveMenuTablePrefs();
+                        }
+
+                        function _colCheckbox(col) {
+                            const boxes = document.querySelectorAll('#colToggleMenu input[type="checkbox"]');
+                            for (const cb of boxes) {
+                                const oc = cb.getAttribute('onchange') || '';
+                                if (oc.indexOf("'" + col + "'") !== -1) return cb;
+                            }
+                            return null;
+                        }
+
+                        function toggleCompact(checked) {
+                            const table = document.getElementById('menuTable');
+                            if (table) table.classList.toggle('table-compact', !!checked);
+                            const wrap = document.querySelector('.table-wrap');
+                            if (wrap) wrap.classList.toggle('table-compact', !!checked);
+                            ['precio', 'pedido', 'cant', 'fin', 'datos', 'archivo', 'pagar', 'redirigir', 'disp'].forEach(function(col) {
+                                const cb = _colCheckbox(col);
+                                document.querySelectorAll('.col-' + col).forEach(function(el) {
+                                    if (checked) {
+                                        el.classList.add('force-hide');
+                                        el.style.display = 'none';
+                                    } else {
+                                        el.classList.remove('force-hide');
+                                        el.style.display = (cb && cb.checked) ? '' : 'none';
+                                    }
+                                });
+                                if (cb) {
+                                    if (checked) {
+                                        cb.dataset.prevChecked = cb.checked ? '1' : '0';
+                                        cb.checked = false;
+                                        cb.disabled = true;
+                                    } else {
+                                        cb.disabled = false;
+                                        if (cb.dataset.prevChecked !== undefined) {
+                                            cb.checked = cb.dataset.prevChecked === '1';
+                                        }
+                                    }
+                                }
+                            });
+                            saveMenuTablePrefs();
+                        }
+                        window.toggleCompact = toggleCompact;
+
+                        function _compactCheckbox() {
+                            const boxes = document.querySelectorAll('#colToggleMenu input[type="checkbox"]');
+                            for (const cb of boxes) {
+                                const oc = cb.getAttribute('onchange') || '';
+                                if (oc.indexOf('toggleCompact') !== -1) return cb;
+                            }
+                            return null;
+                        }
+
+                        function saveMenuTablePrefs() {
+                            try {
+                                const table = document.getElementById('menuTable');
+                                const compact = !!(table && table.classList.contains('table-compact'));
+                                const cols = {};
+                                ['precio', 'pedido', 'cant', 'fin', 'datos', 'archivo', 'pagar', 'redirigir', 'disp'].forEach(function(col) {
+                                    const cb = _colCheckbox(col);
+                                    cols[col] = cb ? cb.checked : true;
+                                });
+                                localStorage.setItem('menuEditorPrefs_' + botId, JSON.stringify({ compact: compact, cols: cols }));
+                            } catch (e) {}
+                        }
+
+                        function loadMenuTablePrefs() {
+                            try {
+                                const raw = localStorage.getItem('menuEditorPrefs_' + botId);
+                                if (!raw) return;
+                                const prefs = JSON.parse(raw);
+                                if (prefs.compact) {
+                                    const cbCompact = _compactCheckbox();
+                                    if (cbCompact) cbCompact.checked = true;
+                                    window.toggleCompact(true);
+                                    return;
+                                }
+                                if (prefs.cols) {
+                                    Object.keys(prefs.cols).forEach(function(col) {
+                                        const cb = _colCheckbox(col);
+                                        if (cb) {
+                                            cb.checked = !!prefs.cols[col];
+                                            toggleCol(col, !!prefs.cols[col], false);
+                                        }
+                                    });
+                                }
+                            } catch (e) {}
+                        }
+                        window.loadMenuTablePrefs = loadMenuTablePrefs;
+                        window.saveMenuTablePrefs = saveMenuTablePrefs;
+
+                        // --- Árbol de filas (plegable por categoría padre) ---
+                        function applyTreeState() {
+                            document.querySelectorAll('tbody tr[data-node-id]').forEach(function (tr) {
+                                const ancestors = (tr.getAttribute('data-ancestors') || '').split(' ').filter(Boolean);
+                                const hidden = ancestors.some(function (id) { return collapsedTree.has(id); });
+                                tr.classList.toggle('tree-hidden', hidden);
+                            });
+                            document.querySelectorAll('.tree-toggle').forEach(function (btn) {
+                                const id = btn.getAttribute('data-toggle');
+                                btn.classList.toggle('open', !collapsedTree.has(id));
+                            });
+                        }
+
+                        function toggleTree(btn) {
+                            const id = btn.getAttribute('data-toggle');
+                            if (!id) return;
+                            if (collapsedTree.has(id)) collapsedTree.delete(id);
+                            else collapsedTree.add(id);
+                            applyTreeState();
+                        }
+
+                        if (document.readyState === 'loading') {
+                            document.addEventListener('DOMContentLoaded', function() {
+                                applyTreeState();
+                                if (typeof loadMenuTablePrefs === 'function') loadMenuTablePrefs();
+                            });
+                        } else {
+                            applyTreeState();
+                            if (typeof loadMenuTablePrefs === 'function') loadMenuTablePrefs();
                         }
 
                         document.addEventListener('click', function (e) {
