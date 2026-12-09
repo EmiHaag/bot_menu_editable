@@ -41,6 +41,7 @@ const logger = require('./utils/logger');
 const crypto = require('crypto');
 const { icon } = require('./utils/icons');
 const reminderService = require('./services/reminderService');
+const { verifyPassword, isHashed, sanitizeUser } = require('./utils/security');
 
 const appRouter = express.Router();
 const AUTH_SESSIONS_DIR = path.resolve(
@@ -578,7 +579,7 @@ appRouter.post('/register', async (req, res) => {
             const userService = require('./services/userService');
             const user = await userService.getUserByUsername(data.username);
             if (user) {
-                req.session.user = user;
+                req.session.user = sanitizeUser(user);
                 return res.redirect('/app/verify-email-sent');
             }
         }
@@ -614,7 +615,8 @@ appRouter.post('/login', async (req, res) => {
         const user = await userService.getUserByUsername(username);
 
         // 1. Verificar si el usuario existe y la contraseña coincide
-        if (!user || user.password !== password) {
+        const passwordOk = !!user && await verifyPassword(password, user.password);
+        if (!passwordOk) {
             logger.warn('auth', username, 'Intento de login fallido (credenciales inválidas)', { ip: clientIp });
             return res.redirect('/app/login?error=1');
         }
@@ -625,11 +627,20 @@ appRouter.post('/login', async (req, res) => {
             return res.redirect('/app/login?error=2');
         }
 
+        // Migrar contraseñas legacy (texto plano) a hash scrypt
+        if (!isHashed(user.password)) {
+            try {
+                await userService.updatePassword(user.idCliente, password);
+            } catch (migrationErr) {
+                console.error(`${ts()} Error migrando contraseña:`, migrationErr.message);
+            }
+        }
+
         // Reset intentos exitosos
         loginAttempts.delete(clientIp);
 
         // Si todo está bien, iniciar sesión
-        req.session.user = user;
+        req.session.user = sanitizeUser(user);
         logger.info('auth', user.idCliente, 'Login exitoso', { ip: clientIp });
         logService.track({ userId: user.idCliente, action: 'login', entity: 'auth', message: 'Inicio de sesión', ip: clientIp }).catch(() => {});
         return res.redirect('/app/');
@@ -768,7 +779,7 @@ appRouter.get('/reset-password', (req, res) => {
                         var res = await fetch('/app/reset-password', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ token: '${token}', password: pass })
+                            body: JSON.stringify({ token: ${JSON.stringify(token)}, password: pass })
                         });
                         var data = await res.json();
                         if (data.success) {

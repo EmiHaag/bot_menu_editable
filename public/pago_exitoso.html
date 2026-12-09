@@ -120,11 +120,11 @@
             if (preapprovalId) {
                 // Enviar mensaje a la ventana padre inmediatamente
                 if (window.opener) {
-                    window.opener.postMessage('pago_ok', '*');
+                    window.opener.postMessage('pago_ok', window.location.origin);
                 }
                 // Redirigir el opener a la página de éxito
                 if (window.opener) {
-                    window.opener.location.href = '/pago_exitoso?preapproval_id=' + preapprovalId;
+                    window.opener.location.href = '/pago_exitoso?preapproval_id=' + encodeURIComponent(preapprovalId);
                 }
                 setTimeout(function() { window.close(); }, 1000);
             } else {

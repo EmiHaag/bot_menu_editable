@@ -25,11 +25,32 @@ const configService = require('./app/src/services/configService');
 const arcaService = require('./app/src/services/arcaService');
 const logService = require('./app/src/services/logService');
 const logger = require('./app/src/utils/logger');
+const {
+    escapeHtml,
+    jsString,
+    safeEqualString,
+    isHashed,
+    verifyPassword,
+    sanitizeUser,
+    createRateLimiter
+} = require('./app/src/utils/security');
 const { Resend } = require('resend');
 const resend = new Resend(process.env.RESEND_API_KEY);
 
 const app = express();
 const port = process.env.PORT || 8000;
+
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+    if (process.env.NODE_ENV === 'production') {
+        res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+});
 
 const AUTH_SESSIONS_DIR = path.resolve(
     process.env.AUTH_SESSIONS_DIR || 
@@ -54,6 +75,23 @@ try {
     console.error(`[System] Error creating session directories: ${err.message}`);
 }
 
+let sessionSecret = process.env.SESSION_SECRET;
+if (!sessionSecret) {
+    const secretFile = path.join(AUTH_SESSIONS_DIR, '.session_secret');
+    try {
+        sessionSecret = fs.readFileSync(secretFile, 'utf8').trim();
+    } catch {}
+    if (!sessionSecret) {
+        sessionSecret = crypto.randomBytes(48).toString('hex');
+        try {
+            fs.writeFileSync(secretFile, sessionSecret, { mode: 0o600 });
+            console.warn(`[System] SESSION_SECRET no configurado; se generó uno y se guardó en ${secretFile}`);
+        } catch (err) {
+            console.warn('[System] SESSION_SECRET no configurado; usando secreto efímero (las sesiones se invalidan al reiniciar).');
+        }
+    }
+}
+
 app.use(session({
     store: new FileStore({
         path: path.join(AUTH_SESSIONS_DIR, 'web_sessions'),
@@ -61,7 +99,7 @@ app.use(session({
         reapInterval: 3600,
         logFn: () => {}
     }),
-    secret: process.env.SESSION_SECRET || 'bot-menu-secret',
+    secret: sessionSecret,
     resave: false,
     saveUninitialized: false,
     rolling: true,
@@ -75,6 +113,10 @@ app.use(session({
 
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
+
+const loginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20 });
+const registerLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 10 });
+const contactLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10 });
 
 app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
@@ -91,6 +133,54 @@ async function writeConfig(data) {
     configService.writeToFile(data);
 }
 
+// Elimina datos sensibles de sesiones web guardadas por versiones anteriores.
+function limpiarSesionesGuardadas() {
+    const dir = path.join(AUTH_SESSIONS_DIR, 'web_sessions');
+    try {
+        if (!fs.existsSync(dir)) return;
+        for (const name of fs.readdirSync(dir)) {
+            if (!name.endsWith('.json')) continue;
+            const file = path.join(dir, name);
+            let data;
+            try {
+                data = JSON.parse(fs.readFileSync(file, 'utf8'));
+            } catch {
+                continue;
+            }
+            const user = data && data.user;
+            if (user && typeof user === 'object') {
+                let changed = false;
+                if (Object.prototype.hasOwnProperty.call(user, 'password')) { delete user.password; changed = true; }
+                if (Object.prototype.hasOwnProperty.call(user, 'verificationToken')) { delete user.verificationToken; changed = true; }
+                if (changed) {
+                    try { fs.writeFileSync(file, JSON.stringify(data)); } catch {}
+                }
+            }
+        }
+    } catch (err) {
+        console.error('[System] Error limpiando sesiones guardadas:', err.message);
+    }
+}
+
+// Elimina contraseñas en texto plano que versiones anteriores guardaban en config.
+async function limpiarCredencialesProcesadas() {
+    try {
+        const cfg = await readConfig();
+        const pagos = cfg && cfg.pagos_procesados;
+        if (!pagos || typeof pagos !== 'object') return;
+        let changed = false;
+        for (const entry of Object.values(pagos)) {
+            if (entry && typeof entry === 'object' && Object.prototype.hasOwnProperty.call(entry, 'password')) {
+                delete entry.password;
+                changed = true;
+            }
+        }
+        if (changed) await writeConfig({ pagos_procesados: pagos });
+    } catch (err) {
+        console.error('[System] Error limpiando credenciales en config:', err.message);
+    }
+}
+
 app.get('/api/config', async (req, res) => {
     var cfg = await readConfig();
     res.json({
@@ -100,8 +190,15 @@ app.get('/api/config', async (req, res) => {
 });
 
 app.post('/api/config', async (req, res) => {
+    if (!isAdmin(req)) {
+        return res.status(403).json({ error: 'Acceso denegado' });
+    }
     if (req.body.precio_estandar != null) {
-        await writeConfig({ precio_estandar: Number(req.body.precio_estandar) });
+        const precio = Number(req.body.precio_estandar);
+        if (!Number.isFinite(precio) || precio <= 0) {
+            return res.status(400).json({ error: 'Precio inválido' });
+        }
+        await writeConfig({ precio_estandar: precio });
     }
     res.json({ ok: true });
 });
@@ -136,7 +233,7 @@ app.get('/api/admin/events', async (req, res) => {
 });
 
 // Contacto: enviar email a info@wamenu.com.ar
-app.post('/api/contact', async (req, res) => {
+app.post('/api/contact', contactLimiter, async (req, res) => {
     const { name, email, message, b_website } = req.body;
     if (b_website) {
         return res.status(200).json({ ok: true });
@@ -151,10 +248,10 @@ app.post('/api/contact', async (req, res) => {
                     <h1 style="margin: 0; font-size: 1.3rem;">📩 Nuevo mensaje de contacto</h1>
                 </div>
                 <div style="background: #f8f9fa; padding: 24px; border-radius: 0 0 12px 12px; border: 1px solid #e0e0e0; border-top: none;">
-                    <p style="font-size: 0.95rem; color: #333; margin: 0 0 12px;"><strong>Nombre:</strong> ${name}</p>
-                    <p style="font-size: 0.95rem; color: #333; margin: 0 0 12px;"><strong>Email:</strong> ${email}</p>
+                    <p style="font-size: 0.95rem; color: #333; margin: 0 0 12px;"><strong>Nombre:</strong> ${escapeHtml(name)}</p>
+                    <p style="font-size: 0.95rem; color: #333; margin: 0 0 12px;"><strong>Email:</strong> ${escapeHtml(email)}</p>
                     <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 16px 0;">
-                    <p style="font-size: 0.95rem; color: #555; line-height: 1.6; white-space: pre-wrap;">${message}</p>
+                    <p style="font-size: 0.95rem; color: #555; line-height: 1.6; white-space: pre-wrap;">${escapeHtml(message)}</p>
                 </div>
             </div>
         `;
@@ -164,7 +261,7 @@ app.post('/api/contact', async (req, res) => {
             from,
             to,
             reply_to: email,
-            subject: `📩 Contacto: ${name}`,
+            subject: `📩 Contacto: ${String(name).replace(/[\r\n]+/g, ' ').slice(0, 120)}`,
             html
         });
         res.json({ ok: true });
@@ -214,7 +311,7 @@ function generateVerificationToken() {
     return crypto.randomBytes(32).toString('hex');
 }
 
-app.post('/api/register', async (req, res) => {
+app.post('/api/register', registerLimiter, async (req, res) => {
     try {
         const { name, email, password, dni } = req.body;
         if (!name || !email || !password) {
@@ -300,7 +397,7 @@ app.get('/api/verify-email', async (req, res) => {
         if (req.session && req.session.user && req.session.user.idCliente === user.idCliente) {
             req.session.user.emailVerified = true;
         }
-        res.send(`<html><body style="font-family:sans-serif;text-align:center;padding:60px;"><h2>✅ Email verificado</h2><p>Tu email <strong>${user.email}</strong> fue verificado correctamente.</p><p style="color:#888;">Podés cerrar esta ventana e iniciar sesión.</p><a href="/app/" style="display:inline-block;margin-top:16px;background:#0f6b4f;color:white;padding:10px 24px;border-radius:6px;text-decoration:none;">Ir al panel</a></body></html>`);
+        res.send(`<html><body style="font-family:sans-serif;text-align:center;padding:60px;"><h2>✅ Email verificado</h2><p>Tu email <strong>${escapeHtml(user.email)}</strong> fue verificado correctamente.</p><p style="color:#888;">Podés cerrar esta ventana e iniciar sesión.</p><a href="/app/" style="display:inline-block;margin-top:16px;background:#0f6b4f;color:white;padding:10px 24px;border-radius:6px;text-decoration:none;">Ir al panel</a></body></html>`);
     } catch (error) {
         console.error('[VerifyEmail] Error:', error);
         res.status(500).send('<html><body style="font-family:sans-serif;text-align:center;padding:60px;"><h2>Error</h2><p>Ocurrió un error al verificar tu email.</p></body></html>');
@@ -327,20 +424,28 @@ app.post('/api/resend-verification', async (req, res) => {
 });
 
 // API Login: crear sesión (para auto-login desde landing page)
-app.post('/api/login', async (req, res) => {
+app.post('/api/login', loginLimiter, async (req, res) => {
     try {
         const { username, password } = req.body;
         if (!username || !password) {
             return res.status(400).json({ error: 'Faltan campos' });
         }
         const user = await userService.getUserByUsername(username);
-        if (!user || user.password !== password) {
+        const passwordOk = !!user && await verifyPassword(password, user.password);
+        if (!passwordOk) {
             return res.status(401).json({ error: 'Credenciales inválidas' });
         }
         if (!user.activo) {
             return res.status(403).json({ error: 'Cuenta inactiva' });
         }
-        req.session.user = user;
+        if (!isHashed(user.password)) {
+            try {
+                await userService.updatePassword(user.idCliente, password);
+            } catch (migrationErr) {
+                console.error('[Login API] Error migrando contraseña:', migrationErr.message);
+            }
+        }
+        req.session.user = sanitizeUser(user);
         res.json({ success: true });
     } catch (error) {
         console.error('[Login API] Error:', error);
@@ -449,12 +554,16 @@ app.post('/api/mercadopago/create-subscription', async (req, res) => {
 
 // MercadoPago: Retorno de pago exitoso
 app.get('/pago_exitoso', async (req, res) => {
-    const { preapproval_id, status, collection_id, payment_id } = req.query;
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const { preapproval_id, collection_id, payment_id } = req.query;
     const paymentId = preapproval_id || collection_id || payment_id;
 
     // Si no viene de un pago, mostrar página estática
     if (!paymentId) {
         return res.sendFile(path.join(__dirname, 'public', 'pago_exitoso.html'));
+    }
+    if (typeof paymentId !== 'string') {
+        return res.status(400).send('Solicitud inválida');
     }
 
     try {
@@ -467,24 +576,28 @@ app.get('/pago_exitoso', async (req, res) => {
         const cfg = await readConfig();
         const refs = cfg.preapproval_refs || {};
         const ref = refs[paymentId] || {};
-        const payerEmail = ref.email || preapproval.payer_email || req.query.email;
+        const payerEmail = ref.email || preapproval.payer_email;
         const payerName = ref.name || preapproval.reason || 'Cliente';
 
         // Si no hay referencia, pudo haber sido procesado por el webhook/auto-poll (evitar duplicados)
         const yaProcesado = cfg.pagos_procesados && cfg.pagos_procesados[paymentId];
         if (!ref.email || yaProcesado) {
             if (refs[paymentId]) { delete refs[paymentId]; await writeConfig({ preapproval_refs: refs }); }
-            if (yaProcesado) return res.redirect(`/suscripcion_exitosa?username=${encodeURIComponent(cfg.pagos_procesados[paymentId].username)}&password=${encodeURIComponent(cfg.pagos_procesados[paymentId].password)}&email=${encodeURIComponent(cfg.pagos_procesados[paymentId].email)}`);
+            if (yaProcesado) {
+                const prev = cfg.pagos_procesados[paymentId] || {};
+                const token = issueSuccessToken(paymentId, { username: prev.username, email: prev.email });
+                return res.redirect(token ? `/suscripcion_exitosa?t=${token}` : '/suscripcion_exitosa');
+            }
             // El webhook pudo crear el usuario antes que este redirect: mostrar credenciales si ya existe la suscripción
             const sub = await billingService.getSuscripcion(paymentId);
             if (sub && sub.email) {
                 const u = await userService.getUserByEmail(sub.email);
                 const uname = (u && u.user) || '';
-                const passw = (u && u.password) || '';
                 const pProc = cfg.pagos_procesados || {};
-                pProc[paymentId] = { username: uname, password: passw, email: sub.email };
+                pProc[paymentId] = { username: uname, email: sub.email };
                 await writeConfig({ pagos_procesados: pProc });
-                return res.redirect(`/suscripcion_exitosa?username=${encodeURIComponent(uname)}&password=${encodeURIComponent(passw)}&email=${encodeURIComponent(sub.email)}`);
+                const token = issueSuccessToken(paymentId, { username: uname, email: sub.email });
+                return res.redirect(token ? `/suscripcion_exitosa?t=${token}` : '/suscripcion_exitosa');
             }
             return res.redirect('/');
         }
@@ -503,13 +616,12 @@ app.get('/pago_exitoso', async (req, res) => {
             // Recuperar credenciales del usuario (creadas por asegurarSuscripcion)
             const user = await userService.getUserByEmail(payerEmail);
             const username = (user && user.user) || ref.user || '';
-            const password = (user && user.password) || '';
 
             console.log(`[Suscripción] Suscripción asegurada: ${paymentId} (${payerEmail})`);
 
-            // Marcar como procesado y limpiar referencia
+            // Marcar como procesado y limpiar referencia (sin guardar contraseñas)
             const pagosProc = cfg.pagos_procesados || {};
-            pagosProc[paymentId] = { username, password: password, email: payerEmail };
+            pagosProc[paymentId] = { username, email: payerEmail };
             if (refs[paymentId]) {
                 delete refs[paymentId];
                 await writeConfig({ preapproval_refs: refs, pagos_procesados: pagosProc });
@@ -517,8 +629,10 @@ app.get('/pago_exitoso', async (req, res) => {
                 await writeConfig({ pagos_procesados: pagosProc });
             }
 
-            // Redirigir a página de éxito con credenciales
-            const successUrl = `/suscripcion_exitosa?username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}&email=${encodeURIComponent(payerEmail)}`;
+            // Redirigir a página de éxito. La contraseña solo se muestra una vez
+            // mediante un token de un solo uso (nunca viaja en la URL).
+            const successToken = issueSuccessToken(paymentId, { username, email: payerEmail });
+            const successUrl = successToken ? `/suscripcion_exitosa?t=${successToken}` : '/suscripcion_exitosa';
             return res.send(`
                 <html><body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#f0fdf4;">
                 <div style="text-align:center;background:white;padding:40px;border-radius:16px;max-width:400px;">
@@ -528,10 +642,10 @@ app.get('/pago_exitoso', async (req, res) => {
                 </div>
                 <script>
                     if (window.opener) {
-                        window.opener.postMessage('pago_ok', '*');
-                        window.opener.location.href = '${successUrl}';
+                        window.opener.postMessage('pago_ok', window.location.origin);
+                        window.opener.location.href = ${jsString(successUrl)};
                     } else {
-                        window.location.href = '${successUrl}';
+                        window.location.href = ${jsString(successUrl)};
                     }
                     setTimeout(function() { window.close(); }, 500);
                 <\/script>
@@ -543,7 +657,7 @@ app.get('/pago_exitoso', async (req, res) => {
                     <div style="text-align:center;background:white;padding:48px;border-radius:16px;max-width:420px;">
                         <div style="font-size:3rem;margin-bottom:16px;">⏳</div>
                         <h2 style="color:#333;">Pago pendiente</h2>
-                        <p style="color:#666;line-height:1.6;">El pago está en estado: <strong>${mpStatus}</strong>. Te notificaremos cuando se confirme.</p>
+                        <p style="color:#666;line-height:1.6;">El pago está en estado: <strong>${escapeHtml(mpStatus)}</strong>. Te notificaremos cuando se confirme.</p>
                         <a href="/" style="display:inline-block;margin-top:20px;color:#0f6b4f;">Volver al inicio</a>
                     </div>
                 </body></html>
@@ -566,6 +680,20 @@ app.get('/pago_exitoso', async (req, res) => {
 
 // MercadoPago: Endpoint de prueba para simular pago exitoso (solo en desarrollo local)
 app.post('/api/mercadopago/test-complete', async (req, res) => {
+    const explicit = process.env.ENABLE_TEST_COMPLETE === 'true';
+    const localAddresses = ['127.0.0.1', '::1', '::ffff:127.0.0.1'];
+    const localDev = process.env.NODE_ENV !== 'production' && localAddresses.includes(req.socket.remoteAddress);
+    if (!explicit && !localDev) {
+        return res.status(404).json({ error: 'No disponible' });
+    }
+    if (!localDev) {
+        const key = process.env.TEST_COMPLETE_KEY || process.env.RECONCILE_API_KEY;
+        const provided = req.get('x-admin-key') || '';
+        if (!isAdmin(req) && !(key && safeEqualString(provided, key))) {
+            return res.status(403).json({ error: 'No autorizado' });
+        }
+    }
+
     const { preapproval_id } = req.body;
     if (!preapproval_id) return res.status(400).json({ error: 'Falta preapproval_id' });
 
@@ -649,6 +777,63 @@ function fmtPeriodo(fechaBase) {
 // para que el webhook, el auto-poll y /pago_exitoso no dupliquen el alta.
 const processingPreapprovals = new Map();
 
+// Credenciales generadas en memoria: nunca se envían por URL ni se guardan en config.
+// El token es de un solo uso y dura 15 minutos.
+const generatedCredentials = new Map();
+const credentialTokens = new Map();
+const CREDENTIAL_TTL = 15 * 60 * 1000;
+
+function recordGeneratedCredential(preapprovalId, data) {
+    if (!preapprovalId) return;
+    generatedCredentials.set(String(preapprovalId), { ...data, expires: Date.now() + CREDENTIAL_TTL });
+}
+
+function pruneExpiredCredentials() {
+    const now = Date.now();
+    for (const [key, entry] of generatedCredentials) {
+        if (!entry || entry.expires <= now) generatedCredentials.delete(key);
+    }
+    for (const [key, entry] of credentialTokens) {
+        if (!entry || entry.expires <= now) credentialTokens.delete(key);
+    }
+}
+
+function issueSuccessToken(preapprovalId, fallback = {}) {
+    pruneExpiredCredentials();
+    const key = preapprovalId ? String(preapprovalId) : null;
+    let entry = null;
+    if (key) {
+        entry = generatedCredentials.get(key) || null;
+        generatedCredentials.delete(key);
+    }
+    if (entry && entry.expires < Date.now()) entry = null;
+
+    const data = entry || {
+        username: fallback.username || '',
+        password: null,
+        email: fallback.email || ''
+    };
+    if (!data.username && !data.email && !data.password) return null;
+
+    const token = crypto.randomBytes(24).toString('hex');
+    credentialTokens.set(token, {
+        username: data.username || '',
+        password: data.password || null,
+        email: data.email || '',
+        expires: Date.now() + CREDENTIAL_TTL
+    });
+    return token;
+}
+
+function consumeSuccessToken(token) {
+    if (!token || typeof token !== 'string') return null;
+    const entry = credentialTokens.get(token);
+    if (!entry) return null;
+    credentialTokens.delete(token);
+    if (entry.expires < Date.now()) return null;
+    return entry;
+}
+
 // Asegura que exista el usuario + suscripción asociados a una preaprobación.
 // Es idempotente y tolerante al orden de eventos: el webhook de pago (`payment`)
 // puede llegar antes o después que el de `subscription_preapproval`.
@@ -699,6 +884,7 @@ async function asegurarSuscripcion({ preapprovalId, payerEmail, payerName, exter
                     email
                 });
                 user = { idCliente, nombreCliente: nombre, email };
+                recordGeneratedCredential(preapprovalId, { username, password, email });
                 try {
                     await emailService.sendWelcomeEmail({ to: email, username, password, name: nombre });
                 } catch (emailErr) {
@@ -911,16 +1097,47 @@ async function manejarPayment(id) {
     });
 }
 
+function verifyMercadoPagoSignature(req) {
+    const secret = process.env.MERCADOPAGO_WEBHOOK_SECRET;
+    if (!secret) {
+        console.warn('[Webhook] MERCADOPAGO_WEBHOOK_SECRET no configurado: no se valida la firma.');
+        return true;
+    }
+    const signature = req.get('x-signature') || '';
+    const requestId = req.get('x-request-id') || '';
+    const dataId = req.query['data.id'] || req.query.id || (req.body && req.body.data && req.body.data.id);
+    if (!signature || dataId == null) return false;
+
+    const parts = {};
+    for (const chunk of signature.split(',')) {
+        const idx = chunk.indexOf('=');
+        if (idx === -1) continue;
+        parts[chunk.slice(0, idx).trim()] = chunk.slice(idx + 1).trim();
+    }
+    const ts = parts.ts;
+    const v1 = parts.v1;
+    if (!ts || !v1) return false;
+
+    const manifest = `id:${dataId};request-id:${requestId};ts:${ts};`;
+    const expected = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+    return safeEqualString(expected, v1);
+}
+
 // MercadoPago: IPN Webhook
 app.post('/api/mercadopago/webhook', async (req, res) => {
+    if (!verifyMercadoPagoSignature(req)) {
+        console.warn('[MercadoPago Webhook] Firma inválida, evento rechazado.');
+        return res.sendStatus(401);
+    }
     console.log('[MercadoPago Webhook] Received:', JSON.stringify(req.body));
     res.sendStatus(200);
 
     const { type, action, data } = req.body || {};
-    if (!data || !data.id) {
-        console.log('[Webhook] Sin data.id, ignorado.');
+    if (!data || data.id == null || typeof data.id === 'object') {
+        console.log('[Webhook] data.id inválido, ignorado.');
         return;
     }
+    data.id = String(data.id);
     console.log(`[Webhook] Evento: type=${type} action=${action} data.id=${data.id}`);
 
     // Procesamiento asincrónico (MP espera 200 inmediato)
@@ -944,7 +1161,7 @@ app.post('/api/mercadopago/webhook', async (req, res) => {
 // Endpoint para que el frontend consulte estado del pago
 app.get('/api/mercadopago/check-status', async (req, res) => {
     const { preapproval_id } = req.query;
-    if (!preapproval_id) return res.json({ status: 'unknown' });
+    if (!preapproval_id || typeof preapproval_id !== 'string') return res.json({ status: 'unknown' });
     try {
         const pa = await mercadoPagoService.getPreapproval(preapproval_id);
         res.json({ status: pa.status });
@@ -957,28 +1174,39 @@ app.get('/api/mercadopago/check-status', async (req, res) => {
 // Requiere header x-admin-key == RECONCILE_API_KEY.
 app.post('/api/mercadopago/reconciliar', async (req, res) => {
     const key = process.env.RECONCILE_API_KEY;
-    if (!key || req.get('x-admin-key') !== key) {
+    const provided = req.get('x-admin-key') || '';
+    if (!key || !safeEqualString(provided, key)) {
         return res.status(403).json({ error: 'No autorizado' });
     }
     const { preapproval_id } = req.body || {};
-    if (!preapproval_id) return res.status(400).json({ error: 'Falta preapproval_id' });
+    if (!preapproval_id || typeof preapproval_id === 'object') {
+        return res.status(400).json({ error: 'Falta preapproval_id' });
+    }
     try {
-        await reconciliarCobros(preapproval_id);
+        await reconciliarCobros(String(preapproval_id));
         res.json({ ok: true, preapproval_id });
     } catch (err) {
         console.error('[Reconciliación] Error:', err.message);
-        res.status(500).json({ error: err.message });
+        res.status(500).json({ error: 'Error al reconciliar' });
     }
 });
 
 // Página de suscripción exitosa
 app.get('/suscripcion_exitosa', async (req, res) => {
-    const { username, password, email } = req.query;
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const { username, email, t } = req.query;
+    const creds = consumeSuccessToken(t);
+    const displayUser = escapeHtml((creds && creds.username) || username || '—');
+    const displayPass = creds && creds.password ? escapeHtml(creds.password) : '••••••••';
+    const displayEmail = escapeHtml((creds && creds.email) || email || '');
+    const hasEmail = !!((creds && creds.email) || email);
+
     let precio = Number(process.env.PRECIO_ESTANDAR || 23000);
     try {
         const cfgPx = await readConfig();
         if (cfgPx && cfgPx.precio_estandar != null) precio = Number(cfgPx.precio_estandar);
     } catch {}
+    if (!Number.isFinite(precio) || precio < 0) precio = 0;
     res.send(`
         <!DOCTYPE html>
         <html lang="es">
@@ -1098,15 +1326,15 @@ app.get('/suscripcion_exitosa', async (req, res) => {
                     <p>Tus credenciales de acceso</p>
                     <div class="row">
                         <span class="label">Usuario</span>
-                        <span class="value" id="displayUser">${username || '—'}</span>
+                        <span class="value" id="displayUser">${displayUser}</span>
                     </div>
                     <div class="row">
                         <span class="label">Contraseña</span>
-                        <span class="value" id="displayPass">${password || '—'}</span>
+                        <span class="value" id="displayPass">${displayPass}</span>
                     </div>
-                    ${email ? `<div class="row">
+                    ${hasEmail ? `<div class="row">
                         <span class="label">Email</span>
-                        <span class="value" style="font-family:inherit;background:transparent;color:#555;">${email}</span>
+                        <span class="value" style="font-family:inherit;background:transparent;color:#555;">${displayEmail}</span>
                     </div>` : ''}
                 </div>
 
@@ -1272,6 +1500,8 @@ app.use((req, res) => {
     try {
         await configService.ensureTable();
         await configService.seed();
+        await limpiarCredencialesProcesadas();
+        limpiarSesionesGuardadas();
         await logService.ensureTable();
         logger.initConsoleCapture();
         logger.info('system', '', 'Servidor iniciado');

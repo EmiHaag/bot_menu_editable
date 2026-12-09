@@ -93,7 +93,7 @@ class GoogleDriveService extends GoogleAuthBase {
     async initializeSpreadsheet(spreadsheetId, clientData) {
         try {
             const sheets = this.sheets;
-            const { idCliente, nombreCliente, user, password } = clientData;
+            const { idCliente, nombreCliente, user } = clientData;
 
             // 1. Renombrar la primera hoja a "Menu" y agregar "Config"
             await sheets.spreadsheets.batchUpdate({
@@ -148,7 +148,7 @@ class GoogleDriveService extends GoogleAuthBase {
                 ['ID_Cliente', idCliente],
                 ['Nombre_Negocio', nombreCliente],
                 ['Usuario', user],
-                ['Password', password],
+                ['Password', '********'],
                 ['Fecha_Creacion', new Date().toLocaleDateString()]
             ];
             await sheets.spreadsheets.values.update({

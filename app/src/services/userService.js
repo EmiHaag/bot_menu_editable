@@ -1,5 +1,6 @@
 const { neon } = require('@neondatabase/serverless');
 const NodeCache = require('node-cache');
+const { hashPassword, isHashed } = require('../utils/security');
 
 const cache = new NodeCache({ stdTTL: 600 });
 
@@ -142,17 +143,41 @@ class UserService {
 
         try {
             if (process.env.ADMIN_USER && process.env.ADMIN_PASS) {
+                const adminPassword = await hashPassword(process.env.ADMIN_PASS);
                 await sql`
                     INSERT INTO users (id_cliente, nombre_cliente, activo, username, password, fecha_suscripcion, spreadsheet_id, email, fecha_terminos)
-                    VALUES (${'admin'}, ${'Administrador'}, ${true}, ${process.env.ADMIN_USER}, ${process.env.ADMIN_PASS}, ${'-'}, ${''}, ${''}, ${''})
+                    VALUES (${'admin'}, ${'Administrador'}, ${true}, ${process.env.ADMIN_USER}, ${adminPassword}, ${'-'}, ${''}, ${''}, ${''})
                     ON CONFLICT (id_cliente) DO UPDATE SET
                         username = ${process.env.ADMIN_USER},
-                        password = ${process.env.ADMIN_PASS}
+                        password = ${adminPassword}
                 `;
                 console.log('[UserService] Admin user synced in Neon');
             }
         } catch (err) {
             console.error('[UserService] Error ensuring admin user:', err.message);
+        }
+    }
+
+    async migratePlaintextPasswords() {
+        if (!sql) return;
+
+        try {
+            const rows = await sql`SELECT id_cliente, password FROM users`;
+            let migrated = 0;
+            for (const row of rows) {
+                const stored = row.password;
+                if (typeof stored === 'string' && stored.length > 0 && !isHashed(stored)) {
+                    const hashed = await hashPassword(stored);
+                    await sql`UPDATE users SET password = ${hashed} WHERE id_cliente = ${row.id_cliente}`;
+                    migrated += 1;
+                }
+            }
+            if (migrated > 0) {
+                this.clearCache();
+                console.log(`[UserService] ${migrated} contraseñas migradas a hash`);
+            }
+        } catch (err) {
+            console.error('[UserService] Error migrando contraseñas a hash:', err.message);
         }
     }
 
@@ -164,6 +189,7 @@ class UserService {
         await this.ensureTable();
         await this.migrateFromSheets();
         await this.ensureAdminUser();
+        await this.migratePlaintextPasswords();
         console.log('[UserService] Initialized with Neon PostgreSQL');
     }
 
@@ -233,7 +259,8 @@ class UserService {
         if (!sql) return false;
 
         try {
-            await sql`UPDATE users SET password = ${newPassword} WHERE id_cliente = ${idCliente}`;
+            const storedPassword = await hashPassword(newPassword);
+            await sql`UPDATE users SET password = ${storedPassword} WHERE id_cliente = ${idCliente}`;
             cache.del(`user_by_id_${idCliente}`);
             return true;
         } catch (error) {
@@ -275,10 +302,11 @@ class UserService {
         try {
             const { idCliente, nombreCliente, user, password, spreadsheetId, email, trialStartDate, trialEndDate, verificationToken } = userData;
             const fecha = new Date().toLocaleDateString();
+            const storedPassword = password ? await hashPassword(password) : '';
 
             await sql`
                 INSERT INTO users (id_cliente, nombre_cliente, activo, username, password, fecha_suscripcion, spreadsheet_id, email, fecha_terminos, fecha_pago, fecha_vencimiento, online_24_7, horarios, trial_start_date, trial_end_date, email_verified, verification_token)
-                VALUES (${idCliente}, ${nombreCliente || ''}, ${true}, ${user}, ${password}, ${fecha}, ${spreadsheetId || ''}, ${email || ''}, ${''}, ${''}, ${''}, ${true}, ${''}, ${trialStartDate || null}, ${trialEndDate || null}, ${false}, ${verificationToken || ''})
+                VALUES (${idCliente}, ${nombreCliente || ''}, ${true}, ${user}, ${storedPassword}, ${fecha}, ${spreadsheetId || ''}, ${email || ''}, ${''}, ${''}, ${''}, ${true}, ${''}, ${trialStartDate || null}, ${trialEndDate || null}, ${false}, ${verificationToken || ''})
                 ON CONFLICT (id_cliente) DO UPDATE SET
                     nombre_cliente = EXCLUDED.nombre_cliente,
                     activo = EXCLUDED.activo,

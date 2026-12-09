@@ -47,7 +47,7 @@ class MercadoPagoService {
   }
 
   async getPreapproval(id) {
-    const res = await fetch(`${API_BASE}/preapproval/${id}`, {
+    const res = await fetch(`${API_BASE}/preapproval/${encodeURIComponent(String(id))}`, {
       headers: {
         'Authorization': `Bearer ${this.accessToken}`
       }
@@ -80,7 +80,7 @@ class MercadoPagoService {
   }
 
   async getAuthorizedPayment(id) {
-    const res = await fetch(`${API_BASE}/authorized_payments/${id}`, {
+    const res = await fetch(`${API_BASE}/authorized_payments/${encodeURIComponent(String(id))}`, {
       headers: {
         'Authorization': `Bearer ${this.accessToken}`
       }
@@ -96,7 +96,7 @@ class MercadoPagoService {
   }
 
   async getPayment(id) {
-    const res = await fetch(`${API_BASE}/v1/payments/${id}`, {
+    const res = await fetch(`${API_BASE}/v1/payments/${encodeURIComponent(String(id))}`, {
       headers: {
         'Authorization': `Bearer ${this.accessToken}`
       }
