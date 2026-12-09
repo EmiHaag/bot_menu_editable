@@ -93,7 +93,7 @@ Para desplegar en Koyeb, es necesario configurar las siguientes variables de ent
 - **`PORT`**: 8000
 - **`SPREADSHEET_ID`**: ID del Google Sheet principal.
 - **`ADMIN_USER` / `ADMIN_PASS`**: Credenciales para el acceso maestro (`/admin`).
-- **`SESSION_SECRET`**: Clave para la seguridad de las sesiones web.
+- **`SESSION_SECRET`**: Clave para la seguridad de las sesiones web. Si no se configura, el servidor genera una y la guarda en `${AUTH_SESSIONS_DIR}/.session_secret`.
 - **`AUTH_SESSIONS_DIR`**: Debe ser `/data/auth_sessions` para usar volúmenes persistentes.
 
 ### Autenticación Google (OAuth2)
@@ -116,6 +116,7 @@ NEON_DATABASE_URL=postgresql://neondb_owner:<password>@<endpoint>.neon.tech/<dbn
 
 ### MercadoPago
 - **`MERCADOPAGO_ACCESS_TOKEN`**: Token de acceso de MercadoPago para gestionar suscripciones.
+- **`MERCADOPAGO_WEBHOOK_SECRET`**: Clave secreta de webhooks de MercadoPago (Panel de MercadoPago → Webhooks). Si se configura, se verifica la firma de cada webhook y se rechazan los inválidos.
 - **`SITE_URL`**: URL pública del sitio (necesaria para callbacks de MercadoPago y links de recuperación de contraseña).
 
 ### Cloudflare Turnstile (Anti-bot)

@@ -19,6 +19,7 @@ Para entornos de producción como **Koyeb**, es **obligatorio** configurar las s
 AUTH_SESSIONS_DIR=/data/auth_sessions
 SESSION_SECRET=<clave-secreta-aleatoria>
 ```
+Si `SESSION_SECRET` no se configura, el servidor genera una automáticamente y la guarda en `/data/auth_sessions/.session_secret` (dentro del volumen persistente).
 
 ### Neon PostgreSQL (Términos y Condiciones)
 ```
@@ -45,8 +46,11 @@ SMTP_PASS=tu-app-password
 ### MercadoPago y URL del sitio
 ```
 MERCADOPAGO_ACCESS_TOKEN=APP_USR-...
+MERCADOPAGO_WEBHOOK_SECRET=<clave-secreta-de-webhooks>
 SITE_URL=https://tu-dominio.koyeb.app
 ```
+
+La clave de webhooks se obtiene en el Panel de MercadoPago, en la configuración de Webhooks/Notificaciones. Con esta variable configurada, el servidor verifica la firma de cada notificación y rechaza las que no sean válidas.
 
 ## Verificación
 Después de configurar el volumen:
