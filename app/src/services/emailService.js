@@ -1,18 +1,27 @@
 const { Resend } = require('resend');
+const userService = require('./userService');
+const { signUnsubscribeToken } = require('../utils/security');
 
 const SITE_URL = process.env.SITE_URL || 'http://localhost:8000';
 const FROM_EMAIL = process.env.CONTACT_EMAIL_FROM || 'no-reply@wamenu.com.ar';
 const ADMIN_EMAIL = process.env.CONTACT_EMAIL_TO || process.env.ADMIN_EMAIL || '';
 const PHYSICAL_ADDRESS = 'Wamenu, Argentina';
 
-const FOOTER = `
+function buildFooter(to) {
+  const email = String(to || '').trim();
+  const token = signUnsubscribeToken(email);
+  const unsubscribeUrl = token
+    ? `${SITE_URL}/app/unsubscribe?e=${encodeURIComponent(email)}&t=${encodeURIComponent(token)}`
+    : `${SITE_URL}/app/unsubscribe`;
+  return `
   <hr style="border:none;border-top:1px solid #e0e0e0;margin:24px 0 16px;">
   <p style="font-size:0.78rem;color:#999;text-align:center;margin:0;">
     Bot Menu — WhatsApp Business Automation<br>
     ${PHYSICAL_ADDRESS}<br>
-    <a href="${SITE_URL}/app/unsubscribe" style="color:#999;text-decoration:underline;">Darse de baja</a>
+    <a href="${unsubscribeUrl}" style="color:#999;text-decoration:underline;">Darse de baja</a>
   </p>
 `;
+}
 
 class EmailService {
   get client() {
@@ -22,7 +31,18 @@ class EmailService {
     return this._client;
   }
 
-  async _send({ to, subject, html, bcc }) {
+  async _send({ to, subject, html, bcc, essential = false }) {
+    if (!essential && to) {
+      try {
+        const user = await userService.getUserByEmail(to);
+        if (user && (user.emailOptOut || user.activo === false)) {
+          console.log(`[Email] Omitido "${subject}" para ${to} (baja o cuenta inactiva).`);
+          return { skipped: true };
+        }
+      } catch (err) {
+        console.error('[Email] Error verificando baja:', err.message);
+      }
+    }
     console.log(`[Email] Sending "${subject}" to ${to}...`);
     const payload = {
       from: FROM_EMAIL,
@@ -63,11 +83,11 @@ class EmailService {
           <p style="font-size:0.85rem;color:#888;line-height:1.5;">
             Recomendamos cambiar tu contraseña después del primer ingreso.
           </p>
-          ${FOOTER}
+          ${buildFooter(to)}
         </div>
       </div>
     `;
-    return this._send({ to, subject: 'Bienvenido a Bot Menu — Tus credenciales de acceso', html });
+    return this._send({ to, subject: 'Bienvenido a Bot Menu — Tus credenciales de acceso', html, essential: true });
   }
 
   async sendSuspensionWarningEmail({ to, name, fechaVencimiento, fechaSuspension }) {
@@ -96,13 +116,13 @@ class EmailService {
           <p style="font-size:0.9rem;color:#555;line-height:1.6;">
             Ante cualquier consulta, respondé este correo o escribinos por WhatsApp.
           </p>
-          ${FOOTER}
+          ${buildFooter(to)}
         </div>
       </div>
     `;
     return this._send({
       to,
-      subject: 'Tu suscripción vence pronto — Bot Menu',
+      subject: 'Tu suscripción venció — Bot Menu',
       html,
       bcc: ADMIN_EMAIL || undefined
     });
@@ -135,7 +155,7 @@ class EmailService {
           <p style="font-size:0.88rem;color:#888;line-height:1.5;">
             El plan mensual tiene un costo de $${this.formatMoney(process.env.PRECIO_ESTANDAR || 28000)}/mes. Podés cancelar en cualquier momento.
           </p>
-          ${FOOTER}
+          ${buildFooter(to)}
         </div>
       </div>
     `;
@@ -162,7 +182,7 @@ class EmailService {
           <p style="font-size:0.88rem;color:#888;line-height:1.5;">
             Mientras tanto, podés seguir ingresando al panel para revisar tu configuración.
           </p>
-          ${FOOTER}
+          ${buildFooter(to)}
         </div>
       </div>
     `;
@@ -186,11 +206,11 @@ class EmailService {
           <p style="font-size:0.88rem;color:#888;line-height:1.5;">
             Este link expira en 15 minutos. Si no solicitaste este cambio, podés ignorar este email.
           </p>
-          ${FOOTER}
+          ${buildFooter(to)}
         </div>
       </div>
     `;
-    return this._send({ to, subject: 'Restablecer tu contraseña — Bot Menu', html });
+    return this._send({ to, subject: 'Restablecer tu contraseña — Bot Menu', html, essential: true });
   }
 
   async sendVerificationEmail({ to, name, token }) {
@@ -207,11 +227,11 @@ class EmailService {
             <a href="${verifyUrl}" style="background:#0f6b4f;color:white;padding:12px 32px;border-radius:6px;text-decoration:none;font-weight:bold;font-size:15px;display:inline-block;">Verificar mi email</a>
           </div>
           <p style="font-size:0.88rem;color:#888;">Si no creaste esta cuenta, podés ignorar este mensaje.</p>
-          ${FOOTER}
+          ${buildFooter(to)}
         </div>
       </div>
     `;
-    return this._send({ to, subject: 'Verificá tu email — Bot Menu', html });
+    return this._send({ to, subject: 'Verificá tu email — Bot Menu', html, essential: true });
   }
 
   sendInvoiceEmail({ to, name, email, factura, monto, periodoDesde, periodoHasta, esRenovacion }) {
@@ -256,7 +276,7 @@ class EmailService {
           <p style="font-size:0.82rem;color:#777;line-height:1.5;">
             Tus datos fiscales del próximo vencimiento: ${this.formatDate(this._vencimiento(periodoHasta))} ${email ? `· Emitida a nombre de ${name} ${email}` : ''}
           </p>
-          ${FOOTER}
+          ${buildFooter(to)}
         </div>
       </div>
     `;
@@ -265,7 +285,8 @@ class EmailService {
       to,
       subject: `${isFirst ? 'Tu Factura C de Bot Menu' : 'Factura C de renovación — Bot Menu'}`,
       html,
-      bcc: ADMIN_EMAIL || undefined
+      bcc: ADMIN_EMAIL || undefined,
+      essential: true
     });
   }
 

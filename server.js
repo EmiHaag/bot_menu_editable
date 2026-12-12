@@ -91,6 +91,7 @@ if (!sessionSecret) {
         }
     }
 }
+process.env.SESSION_SECRET = sessionSecret;
 
 app.use(session({
     store: new FileStore({
@@ -938,6 +939,11 @@ async function manejarPreapproval(preapprovalId) {
     console.log(`[Webhook] Recibida preapproval id=${preapprovalId}`);
     const preapproval = await mercadoPagoService.getPreapproval(preapprovalId);
     console.log(`[Webhook] Preapproval ${preapprovalId} status=${preapproval.status}`);
+    if (preapproval.status === 'cancelled' || preapproval.status === 'finished') {
+        await billingService.marcarSuscripcionCancelada(preapprovalId);
+        logger.info('suscripcion', preapproval.external_reference || preapprovalId, 'Suscripción cancelada en MercadoPago');
+        return;
+    }
     if (preapproval.status !== 'authorized' && preapproval.status !== 'approved') return;
 
     const refs = (await readConfig()).preapproval_refs || {};
@@ -1365,30 +1371,10 @@ app.get('/pago_fallido', (req, res) => {
 
 const SUSPENSION_CHECK_INTERVAL = 6 * 60 * 60 * 1000; // cada 6 horas
 
-// Envía el aviso de vencimiento una vez por día como máximo (controlado por aviso_suspension)
-async function enviarAvisoSuspension(user, estado) {
-    try {
-        if (!user.email) return;
-
-        const fechaSusp = billingService.fechaSuspension(user.fechaVencimiento);
-        const hoy = new Date().toISOString().slice(0, 10);
-
-        // Avisar al entrar en período de gracia y luego máximo 1 vez por día
-        const ultimoAviso = (user.avisoSuspension || '').slice(0, 10);
-        if (estado === 'gracia' && ultimoAviso === hoy) return;
-        if (estado === 'suspendida' && ultimoAviso === hoy) return;
-
-        await emailService.sendSuspensionWarningEmail({
-            to: user.email,
-            name: user.nombreCliente || 'Cliente',
-            fechaVencimiento: user.fechaVencimiento,
-            fechaSuspension: fechaSusp ? fechaSusp.toISOString() : null
-        });
-        await userService.guardarAvisoSuspension(user.idCliente, hoy);
-        console.log(`[Suscripción] Aviso de suspensión enviado a ${user.email}`);
-    } catch (err) {
-        console.error('[Suscripción] Error enviando aviso de suspensión:', err.message);
-    }
+function fechaKey(value) {
+    if (!value) return '';
+    const d = new Date(value);
+    return isNaN(d.getTime()) ? String(value) : d.toISOString();
 }
 
 // Revisa todos los clientes y aplica la política de vencimiento:
@@ -1412,17 +1398,24 @@ async function verificarVencimientos() {
             // Detener el bot si está corriendo
             stopBotConnection(user.idCliente, 'suspended_subscription');
 
+            const sub = await billingService.getSuscripcionByIdCliente(user.idCliente);
+            if (sub && sub.estado === 'cancelada') {
+                if (user.activo) await userService.setActivo(user.idCliente, false);
+                logger.warn('suscripcion', user.idCliente, 'Suscripción cancelada: sin cobros ni avisos');
+                continue;
+            }
+
+            const puedeEnviar = !!user.email && user.activo !== false && !user.emailOptOut;
+
             if (estado === 'trial_vencido') {
-                // Trial vencido: detener bot y enviar email si no se avisó hoy
-                const hoy = new Date().toISOString().slice(0, 10);
-                const ultimoAviso = (user.avisoSuspension || '').slice(0, 10);
-                if (ultimoAviso !== hoy) {
+                const marker = `trial_exp:${fechaKey(user.trialEndDate)}`;
+                if (puedeEnviar && user.avisoSuspension !== marker) {
                     try {
                         await emailService.sendTrialExpiredEmail({
                             to: user.email,
                             name: user.nombreCliente || 'Cliente'
                         });
-                        await userService.guardarAvisoSuspension(user.idCliente, hoy);
+                        await userService.guardarAvisoSuspension(user.idCliente, marker);
                         console.log(`[Trial] Aviso de trial vencido enviado a ${user.email}`);
                     } catch (err) {
                         console.error(`[Trial] Error enviando aviso a ${user.email}:`, err.message);
@@ -1436,18 +1429,28 @@ async function verificarVencimientos() {
                     logger.warn('suscripcion', user.idCliente, `Suscripción suspendida (${billingService.diasVencido(user.fechaVencimiento)} días vencido)`);
                 }
             } else if (estado === 'gracia') {
+                const marker = `gracia:${fechaKey(user.fechaVencimiento)}`;
+                if (puedeEnviar && user.avisoSuspension !== marker) {
+                    try {
+                        const fechaSusp = billingService.fechaSuspension(user.fechaVencimiento);
+                        await emailService.sendSuspensionWarningEmail({
+                            to: user.email,
+                            name: user.nombreCliente || 'Cliente',
+                            fechaVencimiento: user.fechaVencimiento,
+                            fechaSuspension: fechaSusp ? fechaSusp.toISOString() : null
+                        });
+                        await userService.guardarAvisoSuspension(user.idCliente, marker);
+                        console.log(`[Suscripción] Aviso de vencimiento enviado a ${user.email}`);
+                    } catch (err) {
+                        console.error('[Suscripción] Error enviando aviso de vencimiento:', err.message);
+                    }
+                }
                 logger.warn('suscripcion', user.idCliente, 'Suscripción en período de gracia', { fechaSuspension: billingService.fechaSuspension(user.fechaVencimiento)?.toISOString() });
-            }
-
-            // Aviso por email (gracia o suspendida)
-            if (estado === 'gracia' || estado === 'suspendida') {
-                await enviarAvisoSuspension(user, estado);
             }
 
             // Reintento de cobro: consultar a MP los cobros aprobados de la preaprobación.
             // Si hubo un cobro aprobado que no llegó por webhook, se factura y se reactiva.
             try {
-                const sub = await billingService.getSuscripcionByIdCliente(user.idCliente);
                 if (sub && sub.preapproval_id && !sub.preapproval_id.startsWith('trial_')) {
                     await reconciliarCobros(sub.preapproval_id);
                 }
@@ -1456,19 +1459,21 @@ async function verificarVencimientos() {
             }
         }
 
-        // Recordatorios de trial (días 25, 28, 30)
+        // Recordatorios de trial: solo en días puntuales y una vez por día.
         for (const user of nonAdmin) {
-            if (!user.trialEndDate || user.fechaPago) continue; // Solo usuarios en trial sin pago
+            if (!user.trialEndDate || user.fechaPago) continue;
+            if (!user.email || user.emailOptOut || user.activo === false) continue;
             const diasRestantes = billingService.diasRestantesTrial(user.trialEndDate);
-            if (diasRestantes < 0) continue; // Ya venció (manejado arriba)
-            if (diasRestantes > 30) continue; // Trial recién empezado
+            if (diasRestantes < 0) continue;
+            if (diasRestantes > 30) continue;
 
             const hoy = new Date().toISOString().slice(0, 10);
-            const ultimoAviso = (user.avisoSuspension || '').slice(0, 10);
-            if (ultimoAviso === hoy) continue; // Ya se avisó hoy
+            const marker = `trial_reminder:${diasRestantes}:${hoy}`;
+            if (user.avisoSuspension === marker) continue;
 
-            // Enviar recordatorio en días específicos: 5, 2, 1, 0 días restantes
             if (diasRestantes === 5 || diasRestantes === 2 || diasRestantes === 1 || diasRestantes === 0) {
+                const sub = await billingService.getSuscripcionByIdCliente(user.idCliente);
+                if (sub && sub.estado === 'cancelada') continue;
                 try {
                     await emailService.sendTrialReminderEmail({
                         to: user.email,
@@ -1476,7 +1481,7 @@ async function verificarVencimientos() {
                         diasRestantes,
                         trialEndDate: user.trialEndDate
                     });
-                    await userService.guardarAvisoSuspension(user.idCliente, hoy);
+                    await userService.guardarAvisoSuspension(user.idCliente, marker);
                     console.log(`[Trial] Recordatorio enviado a ${user.email} (${diasRestantes} días restantes)`);
                 } catch (err) {
                     console.error(`[Trial] Error enviando recordatorio a ${user.email}:`, err.message);

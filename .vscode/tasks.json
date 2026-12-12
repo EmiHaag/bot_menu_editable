@@ -22,9 +22,6 @@
                     "endsPattern": "^\\[QA Watchdog\\] Ready"
                 }
             },
-            "runOptions": {
-                "runOn": "folderOpen"
-            },
             "presentation": {
                 "reveal": "always",
                 "panel": "dedicated",

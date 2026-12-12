@@ -26,6 +26,7 @@ function mapRow(row) {
         trialEndDate: row.trial_end_date || '',
         emailVerified: row.email_verified === true,
         verificationToken: row.verification_token || '',
+        emailOptOut: row.email_opt_out === true,
         plan: row.plan === 'premium' ? 'premium' : 'estandar'
     };
 }
@@ -81,6 +82,9 @@ class UserService {
             `;
             await sql`
                 ALTER TABLE users ADD COLUMN IF NOT EXISTS plan TEXT DEFAULT 'estandar'
+            `;
+            await sql`
+                ALTER TABLE users ADD COLUMN IF NOT EXISTS email_opt_out BOOLEAN NOT NULL DEFAULT false
             `;
             await sql`
                 CREATE UNIQUE INDEX IF NOT EXISTS users_email_uq ON users (LOWER(email)) WHERE email <> ''
@@ -386,6 +390,22 @@ class UserService {
         }
     }
 
+    async setEmailOptOut(idCliente, optOut) {
+        if (!sql || !idCliente) return false;
+        try {
+            await sql`
+                UPDATE users
+                SET email_opt_out = ${!!optOut}
+                WHERE id_cliente = ${idCliente}
+            `;
+            this.clearCache();
+            return true;
+        } catch (error) {
+            console.error('[UserService] Error updating email opt-out:', error.message);
+            return false;
+        }
+    }
+
     async guardarAvisoSuspension(idCliente, fecha) {
         if (!sql || !idCliente) return false;
         try {
@@ -479,7 +499,7 @@ class UserService {
     }
 
     clearCache() {
-        cache.del('all_users');
+        cache.flushAll();
     }
 
     async ensureHeaders() {

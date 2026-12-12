@@ -41,7 +41,7 @@ const logger = require('./utils/logger');
 const crypto = require('crypto');
 const { icon } = require('./utils/icons');
 const reminderService = require('./services/reminderService');
-const { verifyPassword, isHashed, sanitizeUser } = require('./utils/security');
+const { verifyPassword, isHashed, sanitizeUser, verifyUnsubscribeToken } = require('./utils/security');
 
 const appRouter = express.Router();
 const AUTH_SESSIONS_DIR = path.resolve(
@@ -666,8 +666,45 @@ appRouter.get('/logout', (req, res) => {
 });
 
 // --- Unsubscribe (link in email footers) ---
+function unsubscribePage(message, showForm) {
+    const form = showForm
+        ? `<form method="POST" action="/app/unsubscribe" style="margin-top:20px;display:flex;gap:8px;flex-direction:column;">
+             <input type="email" name="email" required placeholder="tu@email.com" style="padding:12px;border:1px solid #ccc;border-radius:8px;font-size:.95rem;">
+             <button type="submit" class="btn" style="border:none;cursor:pointer;">Darme de baja</button>
+           </form>`
+        : '';
+    return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Baja de emails — Bot Menu</title><style>body{font-family:Arial,sans-serif;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;background:#f5f5f5;}.card{background:white;border-radius:12px;padding:32px;max-width:420px;text-align:center;box-shadow:0 2px 12px rgba(0,0,0,.08);}.card h2{margin:0 0 12px;color:#333;}.card p{color:#666;font-size:.95rem;line-height:1.5;}.btn{display:inline-block;margin-top:20px;padding:12px 28px;background:#0f6b4f;color:white;border-radius:8px;text-decoration:none;font-weight:700;}</style></head><body><div class="card"><h2>Baja de emails</h2><p>${message}</p>${form}<a href="/" class="btn">Volver al inicio</a></div></body></html>`;
+}
+
+async function applyEmailOptOut(email) {
+    const normalized = String(email || '').trim();
+    if (!normalized) return;
+    try {
+        const user = await userService.getUserByEmail(normalized);
+        if (user) await userService.setEmailOptOut(user.idCliente, true);
+    } catch (err) {
+        console.error(`${ts()} [Unsubscribe] Error:`, err.message);
+    }
+}
+
 appRouter.get('/unsubscribe', async (req, res) => {
-    res.send(`<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Baja de emails — Bot Menu</title><style>body{font-family:Arial,sans-serif;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;background:#f5f5f5;}.card{background:white;border-radius:12px;padding:32px;max-width:420px;text-align:center;box-shadow:0 2px 12px rgba(0,0,0,.08);}.card h2{margin:0 0 12px;color:#333;}.card p{color:#666;font-size:.95rem;line-height:1.5;}.btn{display:inline-block;margin-top:20px;padding:12px 28px;background:#0f6b4f;color:white;border-radius:8px;text-decoration:none;font-weight:700;}</style></head><body><div class="card"><h2>✅ Baja confirmada</h2><p>No recibirás más correos promocionales de Bot Menu. Seguirás recibiendo notificaciones importantes relacionadas con tu cuenta.</p><a href="/" class="btn">Volver al inicio</a></div></body></html>`);
+    res.setHeader('Cache-Control', 'no-store');
+    const email = String(req.query.e || req.query.email || '').trim();
+    const token = String(req.query.t || '');
+    if (!email) {
+        return res.send(unsubscribePage('Ingresá el email con el que te registraste para dejar de recibir correos promocionales.', true));
+    }
+    if (!verifyUnsubscribeToken(email, token)) {
+        return res.status(400).send(unsubscribePage('El enlace de baja no es válido o venció. Ingresá tu email para darte de baja.', true));
+    }
+    await applyEmailOptOut(email);
+    res.send(unsubscribePage('Listo. No recibirás más correos promocionales ni recordatorios de Bot Menu. Seguirás recibiendo únicamente notificaciones imprescindibles de tu cuenta (por ejemplo, facturas o recuperación de contraseña).', false));
+});
+
+appRouter.post('/unsubscribe', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    await applyEmailOptOut(req.body && req.body.email);
+    res.send(unsubscribePage('Listo. No recibirás más correos promocionales ni recordatorios de Bot Menu. Seguirás recibiendo únicamente notificaciones imprescindibles de tu cuenta (por ejemplo, facturas o recuperación de contraseña).', false));
 });
 
 // --- Password Reset ---

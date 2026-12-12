@@ -96,6 +96,34 @@ function sanitizeUser(user) {
     return safe;
 }
 
+let fallbackUnsubscribeSecret = null;
+
+function getUnsubscribeSecret() {
+    const envSecret = process.env.UNSUBSCRIBE_SECRET || process.env.SESSION_SECRET;
+    if (envSecret) return envSecret;
+    if (!fallbackUnsubscribeSecret) {
+        fallbackUnsubscribeSecret = crypto.randomBytes(32).toString('hex');
+    }
+    return fallbackUnsubscribeSecret;
+}
+
+function normalizeEmail(email) {
+    return String(email == null ? '' : email).trim().toLowerCase();
+}
+
+function signUnsubscribeToken(email) {
+    const normalized = normalizeEmail(email);
+    if (!normalized) return '';
+    return crypto.createHmac('sha256', getUnsubscribeSecret())
+        .update(`unsubscribe:${normalized}`)
+        .digest('hex');
+}
+
+function verifyUnsubscribeToken(email, token) {
+    const expected = signUnsubscribeToken(email);
+    return !!expected && safeEqualString(expected, String(token == null ? '' : token));
+}
+
 function clientIp(req) {
     const forwarded = req.headers['x-forwarded-for'];
     if (typeof forwarded === 'string' && forwarded.length > 0) {
@@ -141,6 +169,8 @@ module.exports = {
     hashPassword,
     verifyPassword,
     sanitizeUser,
+    signUnsubscribeToken,
+    verifyUnsubscribeToken,
     clientIp,
     createRateLimiter
 };

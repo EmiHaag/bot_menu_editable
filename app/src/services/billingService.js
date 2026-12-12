@@ -294,6 +294,19 @@ async function getFacturasByIdCliente(idCliente) {
   }
 }
 
+async function marcarSuscripcionCancelada(preapprovalId) {
+  if (!sql || !preapprovalId) return false;
+  try {
+    await sql`
+      UPDATE suscripciones SET estado = 'cancelada' WHERE preapproval_id = ${preapprovalId}
+    `;
+    return true;
+  } catch (err) {
+    console.error('[BillingService] Error marcando suscripción cancelada:', err.message);
+    return false;
+  }
+}
+
 async function deleteSuscripcionByIdCliente(idCliente) {
   if (!sql || !idCliente) return false;
   try {
@@ -325,5 +338,6 @@ module.exports = {
   registrarFactura,
   getFacturaByPaymentId,
   getFacturasByIdCliente,
+  marcarSuscripcionCancelada,
   deleteSuscripcionByIdCliente,
 };
