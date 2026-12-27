@@ -19,6 +19,9 @@
     "synthetic:logs": "node scripts/synthetic.js logs"
   },
   "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
   "dependencies": {
     "@afipsdk/afip.js": "^1.2.3",
     "@google-cloud/vertexai": "^1.12.0",

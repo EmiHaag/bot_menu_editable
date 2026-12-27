@@ -1,4 +1,4 @@
-const INTERVAL_MS = 10 * 60 * 1000; // cada 10 min
+const INTERVAL_MS = 60 * 60 * 1000; // cada 60 min
 
 const bots = new Map();
 
