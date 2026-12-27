@@ -1,7 +1,13 @@
 node_modules
+**/node_modules
 .env
+.env.*
 .git
 .gitignore
 scripts/
 tests/
 .vscode/
+.claude/
+auth_sessions/
+*_tmp.js
+test-arca.js
