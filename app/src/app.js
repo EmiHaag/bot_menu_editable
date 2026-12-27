@@ -1206,7 +1206,7 @@ async function startBot(botConfig, forceStart = false) {
                                     await sock.sendMessage(jid, { text: mensajeAudio }).catch(() => {});
                                 } else {
                                     console.log(`${ts()} [${id}] Audio from ${jid}: transcribiendo`);
-                                    const buffer = await downloadMediaMessage(msg);
+                                    const buffer = await downloadMediaMessage(msg, 'buffer');
                                     const transcript = await transcriptionService.transcribeAudio({ buffer, mimetype: audio.mimetype });
                                     if (transcript) {
                                         const segundos = Math.max(0, Math.min(Number(audio.seconds) || 0, 120));
@@ -1229,7 +1229,7 @@ async function startBot(botConfig, forceStart = false) {
 
                             if (waitingFile) {
                                 try {
-                                    const buffer = await downloadMediaMessage(msg);
+                                    const buffer = await downloadMediaMessage(msg, 'buffer');
                                     await menuController.handleIncomingMessage(sock, jid, caption, {
                                         type: image ? 'image' : 'document',
                                         buffer,
@@ -1245,7 +1245,7 @@ async function startBot(botConfig, forceStart = false) {
                                 // pero si el caption es lenguaje natural y el menú no está en
                                 // un flujo especial, lo interpretamos. Simplificamos: el menú
                                 // siempre maneja media; el caption se deja tal cual.
-                                const mediaBuf2 = await downloadMediaMessage(msg).catch(() => null);
+                                const mediaBuf2 = await downloadMediaMessage(msg, 'buffer').catch(() => null);
                                 if (mediaBuf2) {
                                     await menuController.handleIncomingMessage(sock, jid, caption, {
                                         type: image ? 'image' : 'document',
@@ -1266,7 +1266,7 @@ async function startBot(botConfig, forceStart = false) {
                                 const pedidoPendiente = stateService.getUserOrder(jid);
                                 if (pedidoPendiente && pedidoPendiente.length > 0) {
                                     try {
-                                        const buffer = await downloadMediaMessage(msg);
+                                        const buffer = await downloadMediaMessage(msg, 'buffer');
                                         await menuController.handleIncomingMessage(sock, jid, caption, {
                                             type: image ? 'image' : 'document',
                                             buffer,
