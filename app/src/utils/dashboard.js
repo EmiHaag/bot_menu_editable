@@ -167,7 +167,9 @@ class Dashboard {
                 const filteredClients = clients.filter(c => c.idCliente !== 'admin');
                 const bannerHtml = req.query.tokensReset
                     ? '<div style="margin-top:16px;padding:12px 16px;border-radius:8px;background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;font-weight:600;">Tokens del cliente reseteados a 0.</div>'
-                    : '';
+                    : (req.query.audioReset
+                        ? '<div style="margin-top:16px;padding:12px 16px;border-radius:8px;background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;font-weight:600;">Uso de transcripción de audios del cliente reseteado a 0.</div>'
+                        : '');
                 
                 let rowsHtml = filteredClients.map(client => `
                     <tr>
@@ -182,6 +184,7 @@ class Dashboard {
                             <a href="/app/pedidos/${client.idCliente}" target="_blank" class="btn-action btn-action-green" title="Ver Pedidos">${icon('documentText', 'w-4 h-4 inline')} Pedidos</a>
                             <button onclick="openPlanModal('${client.idCliente}', '${client.plan === 'premium' ? 'premium' : 'estandar'}')" class="btn-action btn-action-blue" title="Cambiar plan">${icon('cog6Tooth', 'w-4 h-4 inline')} Plan</button>
                             <button onclick="resetTokens('${client.idCliente}')" class="btn-action btn-action-blue" title="Resetear tokens IA">${icon('arrowPath', 'w-4 h-4 inline')} Tokens</button>
+                            <button onclick="resetAudio('${client.idCliente}')" class="btn-action btn-action-blue" title="Resetear uso de transcripción de audios">${icon('arrowPath', 'w-4 h-4 inline')} Audio</button>
                             <button onclick="deleteClient('${client.idCliente}')" class="btn-action btn-action-red" title="Borrar cliente">${icon('xCircle', 'w-4 h-4 inline')} Borrar</button>
                         </td>
                     </tr>
@@ -366,6 +369,15 @@ class Dashboard {
                                     form.submit();
                                 }
                             }
+                            function resetAudio(id) {
+                                if (confirm('¿Resetear el uso de transcripción de audios de ' + id + '? Su contador volverá a 0.')) {
+                                    var form = document.createElement('form');
+                                    form.method = 'POST';
+                                    form.action = '/app/admin/reset-audio/' + id;
+                                    document.body.appendChild(form);
+                                    form.submit();
+                                }
+                            }
                         </script>
                     </body>
                     </html>
@@ -473,6 +485,21 @@ class Dashboard {
             } catch (error) {
                 console.error('Error resetting tokens:', error);
                 res.status(500).send('Error al resetear los tokens');
+            }
+        });
+
+        router.post('/admin/reset-audio/:id', async (req, res) => {
+            if (req.user.idCliente !== 'admin') return res.status(403).send('Acceso denegado');
+            const id = req.params.id;
+            if (!id) return res.status(400).send('Falta idCliente');
+
+            try {
+                const result = await aiUsageService.resetAudioUsage(id);
+                if (!result.ok) return res.status(500).send('No se pudo resetear el uso de audios');
+                res.redirect('/app/admin?audioReset=1');
+            } catch (error) {
+                console.error('Error resetting audio usage:', error);
+                res.status(500).send('Error al resetear el uso de audios');
             }
         });
 
@@ -1146,6 +1173,25 @@ class Dashboard {
                 res.json({ used, limit: aiUsageService.LIMIT_TOKENS, windowDays: aiUsageService.WINDOW_DAYS });
             } catch (error) {
                 console.error('Error obteniendo uso de IA:', error);
+                res.status(500).json({ error: error.message });
+            }
+        });
+
+        router.get('/api/bot-config/audio-usage', async (req, res) => {
+            try {
+                const botId = getBotIdFromReq(req);
+                if (!assertBotAccess(req, botId)) {
+                    return res.status(403).json({ error: 'Unauthorized' });
+                }
+                const usedSeconds = await aiUsageService.getAudioSecondsUsed(botId);
+                res.json({
+                    usedSeconds,
+                    limitSeconds: aiUsageService.LIMIT_AUDIO_SECONDS,
+                    limitMinutes: aiUsageService.LIMIT_AUDIO_MINUTES,
+                    windowDays: aiUsageService.WINDOW_DAYS
+                });
+            } catch (error) {
+                console.error('Error obteniendo uso de audios:', error);
                 res.status(500).json({ error: error.message });
             }
         });
@@ -2515,6 +2561,14 @@ ${helpGuideHTML}
                                     <div id="aiUsageBar" style="height:100%; width:0%; background:#7c3aed; border-radius:5px;"></div>
                                 </div>
                             </div>
+                            <div style="margin-top: 12px; max-width: 480px;">
+                                <div style="display:flex; justify-content:space-between; font-size:12px; color:#444; margin-bottom:4px;">
+                                    <span>Uso de transcripcion de audios</span><span id="audioUsageText">-</span>
+                                </div>
+                                <div style="height:10px; background:#e9ecef; border-radius:5px; overflow:hidden;">
+                                    <div id="audioUsageBar" style="height:100%; width:0%; background:#7c3aed; border-radius:5px;"></div>
+                                </div>
+                            </div>
                             <div class="schedule-actions">
                                 <button class="btn btn-green schedule-save-btn" onclick="saveAiConfig()">Guardar asistente</button>
                                 <span class="schedule-status" id="aiStatus"></span>
@@ -3258,6 +3312,27 @@ ${helpGuideHTML}
                             }
                             renderVendedorContactos(contactosV);
                             loadAiUsage();
+                            loadAudioUsage();
+                        }
+
+                        function loadAudioUsage() {
+                            const textEl = document.getElementById('audioUsageText');
+                            const barEl = document.getElementById('audioUsageBar');
+                            if (!textEl) return;
+                            fetch('/app/api/bot-config/audio-usage?botId=' + encodeURIComponent(botId))
+                                .then(function(r) { return r.json(); })
+                                .then(function(d) {
+                                    if (d && typeof d.usedSeconds === 'number') {
+                                        const pct = Math.min(100, (d.usedSeconds / d.limitSeconds) * 100);
+                                        const usedMin = (d.usedSeconds / 60).toFixed(1);
+                                        textEl.textContent = usedMin + ' / ' + d.limitMinutes + ' min';
+                                        if (barEl) {
+                                            barEl.style.width = pct + '%';
+                                            barEl.style.background = pct >= 100 ? '#dc2626' : (pct >= 80 ? '#d97706' : '#7c3aed');
+                                        }
+                                    }
+                                })
+                                .catch(function() {});
                         }
 
                         function loadAiUsage() {

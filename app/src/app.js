@@ -27,6 +27,8 @@ const StateService = require('./services/stateService');
 const MenuController = require('./controllers/menuController');
 const AITranslatorController = require('./controllers/aiTranslatorController');
 const aiUsageService = require('./services/aiUsageService');
+const planService = require('./services/planService');
+const transcriptionService = require('./services/transcriptionService');
 const orderService = require('./services/orderService');
 const dashboard = require('./utils/dashboard');
 const userService = require('./services/userService');
@@ -1188,21 +1190,35 @@ async function startBot(botConfig, forceStart = false) {
                             msg.message.extendedTextMessage?.text ||
                             msg.message.buttonsResponseMessage?.selectedButtonId ||
                             msg.message.listResponseMessage?.singleSelectReply?.selectedRowId;
-
                         const image = content.imageMessage;
                         const document = content.documentMessage;
                         const audio = content.audioMessage || content.ptvMessage;
+                        let textoEntrante = audio ? null : text;
 
                         if (audio) {
-                            console.log(`${ts()} [${id}] Audio from ${jid}: solo se acepta texto`);
+                            const mensajeAudio = 'Enviame mensaje de texto, no tengo permitido escuchar audios';
                             try {
                                 await menuController.sendPresenceTyping(sock, jid);
-                                await sock.sendMessage(jid, {
-                                    text: `🎤 Recibí tu nota de voz, pero por ahora solo acepto mensajes de *texto*. ` +
-                                        `Escribime tu consulta o pedido por acá y te ayudo.`
-                                }).catch(() => {});
+                                const esPremium = await planService.verificarPlanPremium(id).catch(() => false);
+                                const segundosUsados = esPremium ? await aiUsageService.getAudioSecondsUsed(id) : aiUsageService.LIMIT_AUDIO_SECONDS;
+                                if (!esPremium || segundosUsados >= aiUsageService.LIMIT_AUDIO_SECONDS) {
+                                    console.log(`${ts()} [${id}] Audio bloqueado de ${jid}: ${esPremium ? 'límite de transcripción alcanzado' : 'cuenta no premium'}`);
+                                    await sock.sendMessage(jid, { text: mensajeAudio }).catch(() => {});
+                                } else {
+                                    console.log(`${ts()} [${id}] Audio from ${jid}: transcribiendo`);
+                                    const buffer = await downloadMediaMessage(msg);
+                                    const transcript = await transcriptionService.transcribeAudio({ buffer, mimetype: audio.mimetype });
+                                    if (transcript) {
+                                        const segundos = Math.max(0, Math.min(Number(audio.seconds) || 0, 120));
+                                        aiUsageService.addAudioSeconds(id, segundos);
+                                        textoEntrante = transcript;
+                                    } else {
+                                        await sock.sendMessage(jid, { text: mensajeAudio }).catch(() => {});
+                                    }
+                                }
                             } catch (err) {
-                                console.error(`${ts()} [${id}] Error respondiendo a audio de ${jid}:`, err);
+                                console.error(`${ts()} [${id}] Error procesando audio de ${jid}:`, err);
+                                await sock.sendMessage(jid, { text: mensajeAudio }).catch(() => {});
                             }
                         } else if (image || document) {
                             const media = image || document;
@@ -1269,18 +1285,20 @@ async function startBot(botConfig, forceStart = false) {
                                     await menuController.handleIncomingMessage(sock, jid, '0');
                                 }
                             }
-                        } else if (text) {
+                        }
+
+                        if (textoEntrante) {
                             // Si hay un archivo/comprobante pendiente y llega texto (no media),
                             // delegar directo al menú (limpia la espera de archivo).
                             const waitingFileText = stateService.getWaitingForFile(jid);
                             if (waitingFileText) {
-                                await menuController.handleIncomingMessage(sock, jid, text);
+                                await menuController.handleIncomingMessage(sock, jid, textoEntrante);
                             } else {
                                 // Traductor: interpreta lenguaje natural → trigger del menú.
                                 // - devuelve false: el menú procesa el texto tal cual
                                 // - devuelve un trigger (string): el menú procesa ese trigger
                                 // - devuelve {derivado:true}: el traductor ya respondió/derivó
-                                const traduccion = await aiTranslatorController.handleMessage(sock, jid, text, { pushName: msg.pushName }).catch(() => false);
+                                const traduccion = await aiTranslatorController.handleMessage(sock, jid, textoEntrante, { pushName: msg.pushName }).catch(() => false);
                                 if (traduccion && typeof traduccion === 'object' && traduccion.derivado) {
                                     // El traductor derivó a un vendedor / finalizó su asistencia
                                     continue;
@@ -1346,7 +1364,7 @@ async function startBot(botConfig, forceStart = false) {
                                     }
                                     }
                                 } else {
-                                    await menuController.handleIncomingMessage(sock, jid, text);
+                                    await menuController.handleIncomingMessage(sock, jid, textoEntrante);
                                 }
                             }
                         }
