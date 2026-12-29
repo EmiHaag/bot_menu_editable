@@ -30,6 +30,7 @@ const aiUsageService = require('./services/aiUsageService');
 const planService = require('./services/planService');
 const transcriptionService = require('./services/transcriptionService');
 const chatArchiveService = require('./services/chatArchiveService');
+const mayoristaFlowService = require('./services/mayoristaFlowService');
 const orderService = require('./services/orderService');
 const dashboard = require('./utils/dashboard');
 const userService = require('./services/userService');
@@ -1302,6 +1303,20 @@ async function startBot(botConfig, forceStart = false) {
 
                         if (textoEntrante) {
                             chatArchiveService.recordMessage(id, { jid, pushName: msg.pushName, text: textoEntrante, direction: 'cliente' });
+                            const botCfgCustom = await botConfigService.getBotConfig(id);
+                            if (botCfgCustom && typeof botCfgCustom.bot_type === 'string' && botCfgCustom.bot_type.startsWith('custom_')) {
+                                const resMay = await mayoristaFlowService.handleMayoristaMessage({
+                                    sock, jid, text: textoEntrante, pushName: msg.pushName,
+                                    idCliente: id, stateService, aiConfig: botCfgCustom.ai_config
+                                }).catch(() => ({ handled: false }));
+                                if (resMay && resMay.handled) {
+                                    if (resMay.reply) {
+                                        await menuController.sendPresenceTyping(sock, jid);
+                                        await sock.sendMessage(jid, { text: resMay.reply }).catch(() => {});
+                                    }
+                                    continue;
+                                }
+                            }
                             // Si hay un archivo/comprobante pendiente y llega texto (no media),
                             // delegar directo al menú (limpia la espera de archivo).
                             const waitingFileText = stateService.getWaitingForFile(jid);

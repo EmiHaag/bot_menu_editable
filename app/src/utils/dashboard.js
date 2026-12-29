@@ -135,6 +135,36 @@ class Dashboard {
             }
         });
 
+        router.post('/api/upload-mayorista-archivo', uploadImage.single('imagen'), async (req, res) => {
+            try {
+                if (req.user.idCliente !== 'admin') {
+                    return res.status(403).json({ success: false, error: 'Solo administradores' });
+                }
+                const file = req.file;
+                if (!file) return res.status(400).json({ success: false, error: 'No se recibi\u00f3 archivo' });
+                const isPdf = file.mimetype === 'application/pdf' || /\.pdf$/i.test(file.originalname || '');
+                if (!isPdf && !/^image\//i.test(file.mimetype)) {
+                    return res.status(400).json({ success: false, error: 'Solo se permiten fotos y PDF' });
+                }
+                const GoogleDriveService = require('../services/googleDriveService');
+                const imageOptimizerService = require('../services/imageOptimizerService');
+                const botId = getBotIdFromReq(req);
+                const folderId = await GoogleDriveService.getOrCreateImagesFolder(botId);
+                const buffer = isPdf ? file.buffer : await imageOptimizerService.optimizarImagen(file.buffer);
+                const ext = isPdf ? 'pdf' : 'jpg';
+                const filename = `mayorista_${Date.now()}_${Math.floor(Math.random() * 10000)}.${ext}`;
+                const subida = await GoogleDriveService.uploadFile(buffer, {
+                    filename,
+                    mimeType: isPdf ? 'application/pdf' : 'image/jpeg',
+                    parentFolderId: folderId
+                });
+                res.json({ success: true, archivo: { url: subida.url, nombre: file.originalname || filename, tipo: isPdf ? 'pdf' : 'foto', mimeType: isPdf ? 'application/pdf' : 'image/jpeg' } });
+            } catch (error) {
+                console.error('[Dashboard] Error subiendo archivo mayorista:', error.message);
+                res.status(500).json({ success: false, error: error.message });
+            }
+        });
+
         // Borra una imagen de Drive (al quitar una imagen subida recién en el modal,
         // antes de guardar el nodo; las ya guardadas se borran al guardar vía updateNode)
         router.post('/api/borrar-imagen', async (req, res) => {
@@ -1075,6 +1105,7 @@ class Dashboard {
                     menu_config: cfg.menu_config || {},
                     audio_config: cfg.audio_config || {},
                     chat_config: cfg.chat_config || {},
+                    mayorista_config: cfg.mayorista_config || {},
                     plan: user ? user.plan : 'estandar'
                 });
             } catch (error) {
@@ -1092,10 +1123,16 @@ class Dashboard {
                 }
 
                 const current = await botConfigService.getBotConfig(botId);
-                const { bot_type, calendar_config, ai_config, menu_config, audio_config, chat_config } = req.body || {};
+                const { bot_type, calendar_config, ai_config, menu_config, audio_config, chat_config, mayorista_config } = req.body || {};
 
                 // Conservar los campos que no vengan en el request (evitar pisar config guardada)
-                const nBotType = typeof bot_type !== 'undefined' ? bot_type : current.bot_type;
+                let nBotType = typeof bot_type !== 'undefined' ? bot_type : current.bot_type;
+                if (req.user.idCliente !== 'admin') {
+                    const currentIsCustom = typeof current.bot_type === 'string' && current.bot_type.startsWith('custom_');
+                    const newIsCustom = typeof nBotType === 'string' && nBotType.startsWith('custom_');
+                    if (currentIsCustom) nBotType = current.bot_type;
+                    if (newIsCustom) return res.status(403).json({ error: 'Tipo de bot reservado a administradores' });
+                }
                 const nCal = typeof calendar_config !== 'undefined' ? calendar_config : current.calendar_config;
                 const nMenu = typeof menu_config !== 'undefined' ? menu_config : current.menu_config;
 
@@ -1126,13 +1163,31 @@ class Dashboard {
                     nChat = { ...(current.chat_config || {}), ...nChat, enabled: esPremium ? nChat.enabled === true : false };
                 }
 
+                let nMayorista = current.mayorista_config || {};
+                if (typeof mayorista_config !== 'undefined' && mayorista_config && typeof mayorista_config === 'object') {
+                    const base = current.mayorista_config || {};
+                    const incoming = { ...mayorista_config };
+                    delete incoming.archivos;
+                    if (Array.isArray(mayorista_config.archivos)) {
+                        const fotos = mayorista_config.archivos.filter(a => a && a.tipo !== 'pdf').slice(0, 10);
+                        const pdfs = mayorista_config.archivos.filter(a => a && a.tipo === 'pdf').slice(0, 5);
+                        incoming.archivos = [...fotos, ...pdfs];
+                    } else if (Object.prototype.hasOwnProperty.call(mayorista_config, 'archivos')) {
+                        incoming.archivos = base.archivos || [];
+                    } else {
+                        incoming.archivos = base.archivos || [];
+                    }
+                    nMayorista = { ...base, ...incoming };
+                }
+
                 const ok = await botConfigService.saveBotConfig(botId, {
                     bot_type: nBotType,
                     calendar_config: nCal,
                     ai_config: aiCfg,
                     menu_config: nMenu,
                     audio_config: nAudio,
-                    chat_config: nChat
+                    chat_config: nChat,
+                    mayorista_config: nMayorista
                 });
                 if (!ok) return res.status(500).json({ error: 'No se pudo guardar' });
                 res.json({ success: true });
@@ -2270,6 +2325,7 @@ ${helpGuideHTML}
                                 <option value="CARRITO">${icon('shoppingCart', 'w-4 h-4 inline')} Bot de Catálogo / Carrito de Compras (Ventas, Menú, Productos)</option>
                                 <option value="TURNOS">${icon('calendar', 'w-4 h-4 inline')} Bot Gestor de Turnos / Agenda (Reservas, Citas)</option>
                                 <option value="FAQ">${icon('questionMarkCircle', 'w-4 h-4 inline')} Bot de Consultas Generales / FAQ</option>
+                                ${isAdmin ? '<option value="custom_milton">' + icon('sparkles', 'w-4 h-4 inline') + ' Flujo Mayorista Personalizado (Milton)</option>' : ''}
                             </select>
                         </div>
 
@@ -2643,6 +2699,89 @@ ${helpGuideHTML}
                                 <button type="button" id="chatToggleBtn" class="btn btn-green schedule-save-btn" onclick="toggleChatEnabled()">Habilitar</button>
                                 <span class="schedule-status" id="chatStatus"></span>
                                 <a href="/app/chats/${botId}" target="_blank" class="btn btn-pagos" style="margin-left:auto;">${icon('documentText', 'w-4 h-4 inline')} Ver planilla de chats</a>
+                            </div>
+                        </div>
+                    </div>
+                    ` : ''}
+                    ${isAdmin ? `
+                    <div class="schedule-section" id="mayoristaSection" style="display:none;">
+                        <div class="step-toggle" onclick="toggleStep('mayoristaBody', this)" style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px;">
+                            <div>
+                                <div style="display:inline-block; background:#b45309; color:#fff; font-size:11px; font-weight:700; letter-spacing:0.5px; padding:4px 10px; border-radius:4px; margin-bottom:8px;">FLUJO MAYORISTA PERSONALIZADO</div>
+                                <h3>${icon('sparkles', 'w-4 h-4 inline')} Configuración del flujo mayorista</h3>
+                            </div>
+                            <span class="step-toggle-arrow" style="font-size:14px; color:var(--text-muted); transform:rotate(-90deg);">${icon('chevronDown', 'w-4 h-4 inline')}</span>
+                        </div>
+                        <div class="step-body" id="mayoristaBody" style="display:none;">
+                            <p class="muted">Editá todos los textos, localidades, archivos, preguntas frecuentes y datos de derivación del flujo mayorista.</p>
+                            <div style="display:flex; flex-direction:column; gap:12px; max-width:760px;">
+                                <label>Nombre del bot (para saludos)<input type="text" id="mayNombreBot" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;" /></label>
+                                <label>Modo de disparador
+                                    <select id="mayModoDisparador" onchange="toggleMayFrases()" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;">
+                                        <option value="frases">Por frases disparadoras</option>
+                                        <option value="cualquiera">Cualquier mensaje</option>
+                                    </select>
+                                </label>
+                                <div id="mayFrasesWrap">
+                                    <label>Frases disparadoras (una por línea, opcional "+" en el botón)
+                                        <textarea id="mayFrases" rows="4" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                    </label>
+                                </div>
+                                <label>Saludo / presentación inicial (usar {nombreBot})
+                                    <textarea id="maySaludo" rows="3" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <label>Localidades atendidas (una por línea: Nombre|Días de reparto)
+                                    <textarea id="mayLocalidades" rows="5" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <label>Mensaje localidad atendida (usar {localidad}, {diasReparto}, {nombreBot})
+                                    <textarea id="mayMsjAtendida" rows="3" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <label>Pedir nombre (localidad atendida)
+                                    <textarea id="mayPedirNombre" rows="2" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <label>Localidad NO atendida + ofrecer VIA CARGO
+                                    <textarea id="mayNoAtendida" rows="3" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <label>Cliente acepta VIA CARGO
+                                    <textarea id="mayAceptaCargo" rows="2" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <label>Pedir datos completos (VIA CARGO)
+                                    <textarea id="mayPedirDatos" rows="3" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <label>Cliente rechaza VIA CARGO
+                                    <textarea id="mayRechazaCargo" rows="2" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <label>Pedir pedido
+                                    <textarea id="mayPedirPedido" rows="2" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <label>Resumen y confirmación (usar {resumen}, {nombre})
+                                    <textarea id="mayResumen" rows="4" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <label>Duda en la confirmación
+                                    <textarea id="mayDudaConfirmacion" rows="2" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <label>Mensaje final tras confirmar
+                                    <textarea id="mayMsjFinal" rows="3" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <label>Consulta sin match FAQ (derivación)
+                                    <textarea id="mayFaqNoMatch" rows="2" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <label>Teléfono de derivación (sin @, ej 5491123456789)
+                                    <input type="text" id="mayTelDerivacion" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;" />
+                                </label>
+                                <label>Preguntas frecuentes (una por línea: Pregunta|Respuesta)
+                                    <textarea id="mayFaqs" rows="6" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                </label>
+                                <div>
+                                    <label>Archivos a enviar (máx 10 fotos y 5 PDF)</label>
+                                    <div id="mayArchivosList" style="display:flex; flex-wrap:wrap; gap:8px; margin:8px 0;"></div>
+                                    <input type="file" id="mayArchivosInput" multiple accept="image/*,application/pdf" onchange="uploadMayoristaArchivos()" />
+                                    <span id="mayArchivosStatus" class="muted" style="margin-left:8px;"></span>
+                                </div>
+                                <div class="schedule-actions">
+                                    <button type="button" class="btn btn-green schedule-save-btn" onclick="saveMayoristaConfig()">Guardar configuración mayorista</button>
+                                    <span class="schedule-status" id="mayStatus"></span>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -3255,6 +3394,8 @@ ${helpGuideHTML}
                                 const st = document.getElementById('botTypeStatus');
                                 if (st) st.textContent = '';
                             }
+                            const maySec = document.getElementById('mayoristaSection');
+                            if (maySec) maySec.style.display = (typeof type === 'string' && type.startsWith('custom_')) ? 'block' : 'none';
                             prevBotType = type;
                             toggleCartModules();
                             updateWizardAsk();
@@ -3321,6 +3462,7 @@ ${helpGuideHTML}
                                         const btn = document.getElementById('calendarBtn');
                                         if (btn) btn.href = 'https://calendar.google.com/calendar/r?cid=' + encodeURIComponent(calendarConfig.calendar_id);
                                     }
+                                    loadMayoristaConfig(d.mayorista_config || {});
                                     renderBusinessHours();
                                     onBotTypeChange();
                                     toggleCartModules();
@@ -3329,6 +3471,148 @@ ${helpGuideHTML}
                                     loadChatConfig(d);
                                 })
                                 .catch(function(e) { console.error('Error cargando bot config:', e); });
+                        }
+
+                        let mayoristaArchivos = [];
+
+                        function setMayVal(id, val) {
+                            const el = document.getElementById(id);
+                            if (el) el.value = val == null ? '' : String(val);
+                        }
+                        function getMayVal(id) {
+                            const el = document.getElementById(id);
+                            return el ? el.value : '';
+                        }
+                        function toggleMayFrases() {
+                            const w = document.getElementById('mayFrasesWrap');
+                            if (w) w.style.display = getMayVal('mayModoDisparador') === 'cualquiera' ? 'none' : 'block';
+                        }
+                        function renderMayoristaArchivos() {
+                            const box = document.getElementById('mayArchivosList');
+                            if (!box) return;
+                            box.innerHTML = '';
+                            mayoristaArchivos.forEach(function(a, idx) {
+                                const div = document.createElement('div');
+                                div.style.cssText = 'position:relative; border:1px solid var(--border-color); border-radius:8px; padding:4px; max-width:140px; text-align:center;';
+                                const src = a.tipo === 'pdf' ? '' : a.url;
+                                if (src) {
+                                    const img = document.createElement('img');
+                                    img.src = src;
+                                    img.style.cssText = 'max-width:120px; max-height:90px; display:block; margin:0 auto;';
+                                    div.appendChild(img);
+                                } else {
+                                    div.textContent = 'PDF: ' + (a.nombre || 'archivo');
+                                    div.style.fontSize = '11px';
+                                }
+                                const del = document.createElement('button');
+                                del.type = 'button';
+                                del.textContent = 'x';
+                                del.style.cssText = 'position:absolute; top:-8px; right:-8px; background:#dc2626; color:#fff; border:none; border-radius:50%; width:20px; height:20px; cursor:pointer;';
+                                del.onclick = function() { mayoristaArchivos.splice(idx, 1); renderMayoristaArchivos(); };
+                                div.appendChild(del);
+                                box.appendChild(div);
+                            });
+                        }
+                        function loadMayoristaConfig(m) {
+                            const d = m || {};
+                            setMayVal('mayNombreBot', d.nombreBot || '');
+                            setMayVal('mayModoDisparador', d.modoDisparador || 'frases');
+                            setMayVal('mayFrases', (d.frasesDisparadoras || []).join('\\n'));
+                            setMayVal('maySaludo', d.saludoPresentacion || '');
+                            setMayVal('mayLocalidades', (d.localidadesAtendidas || []).map(function(l) {
+                                return (l.nombre || '') + (l.diasReparto ? '|' + l.diasReparto : '');
+                            }).join('\\n'));
+                            setMayVal('mayMsjAtendida', d.mensajeLocalidadAtendida || '');
+                            setMayVal('mayPedirNombre', d.mensajePedirDatosAtendida || '');
+                            setMayVal('mayNoAtendida', d.mensajeNoAtendidaViaCargo || '');
+                            setMayVal('mayAceptaCargo', d.mensajeAceptaViaCargo || '');
+                            setMayVal('mayPedirDatos', d.mensajePedirDatosViaCargo || '');
+                            setMayVal('mayRechazaCargo', d.mensajeRechazaViaCargo || '');
+                            setMayVal('mayPedirPedido', d.mensajePedirPedido || '');
+                            setMayVal('mayResumen', d.mensajeResumenConfirmacion || '');
+                            setMayVal('mayDudaConfirmacion', d.mensajeDudaConfirmacion || '');
+                            setMayVal('mayMsjFinal', d.mensajeFinal || '');
+                            setMayVal('mayFaqNoMatch', d.mensajeFaqNoMatchDerivacion || '');
+                            setMayVal('mayTelDerivacion', d.telefonoDerivacion || '');
+                            setMayVal('mayFaqs', (d.faqs || []).map(function(f) {
+                                return (f.pregunta || '') + '|' + (f.respuesta || '');
+                            }).join('\\n'));
+                            mayoristaArchivos = Array.isArray(d.archivos) ? d.archivos.slice() : [];
+                            renderMayoristaArchivos();
+                            toggleMayFrases();
+                        }
+                        function linesToArray(s) {
+                            return String(s || '').split('\\n').map(function(x) { return x.trim(); }).filter(Boolean);
+                        }
+                        function saveMayoristaConfig() {
+                            const status = document.getElementById('mayStatus');
+                            if (status) status.textContent = 'Guardando...';
+                            const cfg = {
+                                nombreBot: getMayVal('mayNombreBot').trim(),
+                                modoDisparador: getMayVal('mayModoDisparador'),
+                                frasesDisparadoras: linesToArray(getMayVal('mayFrases')),
+                                saludoPresentacion: getMayVal('maySaludo'),
+                                localidadesAtendidas: linesToArray(getMayVal('mayLocalidades')).map(function(l) {
+                                    const p = l.split('|');
+                                    return { nombre: p[0].trim(), diasReparto: (p[1] || '').trim() };
+                                }),
+                                mensajeLocalidadAtendida: getMayVal('mayMsjAtendida'),
+                                mensajePedirDatosAtendida: getMayVal('mayPedirNombre'),
+                                mensajeNoAtendidaViaCargo: getMayVal('mayNoAtendida'),
+                                mensajeAceptaViaCargo: getMayVal('mayAceptaCargo'),
+                                mensajePedirDatosViaCargo: getMayVal('mayPedirDatos'),
+                                mensajeRechazaViaCargo: getMayVal('mayRechazaCargo'),
+                                mensajePedirPedido: getMayVal('mayPedirPedido'),
+                                mensajeResumenConfirmacion: getMayVal('mayResumen'),
+                                mensajeDudaConfirmacion: getMayVal('mayDudaConfirmacion'),
+                                mensajeFinal: getMayVal('mayMsjFinal'),
+                                mensajeFaqNoMatchDerivacion: getMayVal('mayFaqNoMatch'),
+                                telefonoDerivacion: getMayVal('mayTelDerivacion').trim(),
+                                faqs: linesToArray(getMayVal('mayFaqs')).map(function(l) {
+                                    const idx = l.indexOf('|');
+                                    return idx === -1 ? { pregunta: l, respuesta: '' } : { pregunta: l.slice(0, idx).trim(), respuesta: l.slice(idx + 1).trim() };
+                                }),
+                                archivos: mayoristaArchivos
+                            };
+                            fetch('/app/api/bot-config', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ botId: botId, mayorista_config: cfg })
+                            }).then(function(r) { return r.json(); }).then(function(d) {
+                                if (status) {
+                                    status.innerHTML = d.success ? '${icon('checkCircle', 'w-4 h-4 inline text-green-400')} Guardado' : '${icon('xCircle', 'w-4 h-4 inline text-red-400')} ' + (d.error || 'Error');
+                                    setTimeout(function() { status.textContent = ''; }, 3000);
+                                }
+                            }).catch(function() {
+                                if (status) status.textContent = 'Error de conexi\u00f3n';
+                            });
+                        }
+                        async function uploadMayoristaArchivos() {
+                            const input = document.getElementById('mayArchivosInput');
+                            const st = document.getElementById('mayArchivosStatus');
+                            if (!input || !input.files || !input.files.length) return;
+                            const fotos = mayoristaArchivos.filter(function(a) { return a.tipo !== 'pdf'; }).length;
+                            const pdfs = mayoristaArchivos.filter(function(a) { return a.tipo === 'pdf'; }).length;
+                            for (const file of Array.from(input.files)) {
+                                const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+                                if (isPdf && pdfs >= 5) { if (st) st.textContent = 'M\u00e1ximo 5 PDF'; continue; }
+                                if (!isPdf && fotos >= 10) { if (st) st.textContent = 'M\u00e1ximo 10 fotos'; continue; }
+                                    const fd = new FormData();
+                                    fd.append('imagen', file);
+                                    if (st) st.textContent = 'Subiendo ' + file.name + '...';
+                                    try {
+                                        const r = await fetch('/app/api/upload-mayorista-archivo', { method: 'POST', body: fd });
+                                        const d = await r.json();
+                                        if (!d || !d.success || !d.archivo || !d.archivo.url) throw new Error(d && d.error ? d.error : 'Sin URL');
+                                        mayoristaArchivos.push(d.archivo);
+                                        if (isPdf) pdfs++; else fotos++;
+                                    } catch (e) {
+                                        if (st) st.textContent = 'Error subiendo ' + file.name + ': ' + e.message;
+                                    }
+                            }
+                            input.value = '';
+                            renderMayoristaArchivos();
+                            if (st) st.textContent = '';
                         }
 
                          function renderVendedorContactos(contactos) {

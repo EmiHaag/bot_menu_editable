@@ -3,6 +3,8 @@ const GoogleAuthBase = require('./googleAuthBase');
 
 const GREEN_RGB = { red: 0, green: 188 / 255, blue: 125 / 255 };
 const MAX_DATA_ROWS = 2000;
+const PEDIDOS_HEADERS = ['Fecha/Hora', 'WhatsApp', 'Nombre', 'Localidad', 'DNI', 'Codigo Postal', 'Direccion', 'Pedido', 'Estado', 'Notas'];
+const PEDIDOS_HEADERS_LEGACY = ['Fecha/Hora', 'WhatsApp', 'Items', 'Total', 'Datos del Cliente'];
 
 class OrderService extends GoogleAuthBase {
     constructor() {
@@ -257,7 +259,27 @@ class OrderService extends GoogleAuthBase {
         return result;
     }
 
-    async saveOrder(clientId, jid, items, datosText) {
+    async _ensureHeaders(spreadsheetId, sheetTitle) {
+        try {
+            const res = await this.sheets.spreadsheets.values.get({ spreadsheetId, range: `${sheetTitle}!A1:J1` });
+            const row = (res.data.values && res.data.values[0]) || [];
+            const same = PEDIDOS_HEADERS.every((h, i) => String(row[i] || '').trim() === h);
+            if (same) return;
+            const isEmpty = row.every(c => !String(c || '').trim());
+            const isLegacy = PEDIDOS_HEADERS_LEGACY.every((h, i) => String(row[i] || '').trim() === h);
+            if (!isEmpty && !isLegacy) return; // no tocar formatos desconocidos
+            await this.sheets.spreadsheets.values.update({
+                spreadsheetId,
+                range: `${sheetTitle}!A1:J1`,
+                valueInputOption: 'USER_ENTERED',
+                requestBody: { values: [PEDIDOS_HEADERS] }
+            });
+        } catch (e) {
+            console.warn('[OrderService] No se pudieron asegurar headers:', e.message);
+        }
+    }
+
+    async saveOrder(clientId, jid, items, datos = {}) {
         let spreadsheetId = this.spreadsheetIds[clientId] || await this.getPedidosSpreadsheetId(clientId);
         if (!spreadsheetId) {
             spreadsheetId = await this.createPedidosSpreadsheet(clientId);
@@ -266,28 +288,47 @@ class OrderService extends GoogleAuthBase {
         const meta = await this._getOrInitSheetMeta(clientId);
         if (!meta) return;
 
-        const { sheetId, sheetTitle } = meta;
-        const phone = jid ? this._maskPhone(jid.split('@')[0]) : 'desconocido';
+        const { sheetId, sheetTitle, spreadsheetId: sid } = meta;
+        await this._ensureHeaders(sid, sheetTitle);
 
-        const itemsText = items.map(item => {
+        const rawPhone = jid ? String(jid).split('@')[0] : 'desconocido';
+        const phone = (datos && datos.maskPhone === false) ? rawPhone : this._maskPhone(rawPhone);
+
+        const itemsArr = Array.isArray(items) ? items : [];
+        const itemsText = itemsArr.map(item => {
             if (typeof item === 'string') return item;
             const priceStr = item.price > 0 ? ` ($${item.price * item.quantity})` : '';
             return `${item.quantity} x ${item.text}${priceStr}`;
         }).join('\n');
 
         let total = 0;
-        for (const item of items) {
-            if (typeof item === 'object') {
-                total += item.price * item.quantity;
+        for (const item of itemsArr) {
+            if (typeof item === 'object' && item) {
+                total += (Number(item.price) || 0) * (Number(item.quantity) || 0);
             }
         }
 
         const d = new Date();
         const now = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} ${d.getDate()}/${d.getMonth() + 1}/${String(d.getFullYear()).slice(-2)}`;
 
+        const info = (datos && typeof datos === 'object') ? datos : { pedido: String(datos || '') };
+        const pedidoTexto = info.pedido || itemsText || '';
+        const row = [
+            now,
+            phone,
+            info.nombre || '',
+            info.localidad || '',
+            info.dni || '',
+            info.codigoPostal || info.cp || '',
+            info.direccion || '',
+            pedidoTexto,
+            info.estado || 'Confirmado',
+            info.notas || (total > 0 ? `Total: $${total}` : '')
+        ];
+
         try {
             await this.sheets.spreadsheets.batchUpdate({
-                spreadsheetId,
+                spreadsheetId: sid,
                 requestBody: {
                     requests: [
                         {
@@ -306,11 +347,11 @@ class OrderService extends GoogleAuthBase {
             });
 
             await this.sheets.spreadsheets.values.update({
-                spreadsheetId,
-                range: `${sheetTitle}!A2:E2`,
+                spreadsheetId: sid,
+                range: `${sheetTitle}!A2:J2`,
                 valueInputOption: 'USER_ENTERED',
                 requestBody: {
-                    values: [[now, phone, itemsText, `$${total}`, datosText || '']],
+                    values: [row],
                 },
             });
 

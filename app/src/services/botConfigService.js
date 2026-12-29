@@ -50,6 +50,28 @@ const DEFAULT_CHAT_CONFIG = {
     enabled: false
 };
 
+const DEFAULT_MAYORISTA_CONFIG = {
+    nombreBot: 'Jimena',
+    modoDisparador: 'frases',
+    frasesDisparadoras: ['Hola, cual es el precio minimo para obtener precios mayoristas?'],
+    saludoPresentacion: 'Hola! Mi nombre es {nombreBot}. ¿De qué localidad sos?',
+    localidadesAtendidas: [],
+    mensajeLocalidadAtendida: 'Perfecto, llegamos a {localidad}. {diasReparto}\n\nCompra minima: \nCosto bidones/intercambio: \n\nTe envio la lista de precios.',
+    mensajeNoAtendidaViaCargo: 'Por el momento no estamos haciendo envios a esa localidad. Podemos enviarte por VIA CARGO (a confirmar). ¿Queres coordinar envio por VIA CARGO? Responde SI o NO.',
+    mensajeAceptaViaCargo: 'Perfecto, coordinamos por VIA CARGO (a confirmar).',
+    mensajeRechazaViaCargo: 'Gracias por escribirnos. Cuando quieras, estamos a disposicion.',
+    mensajePedirDatosAtendida: 'Decime tu nombre para continuar con el pedido.',
+    mensajePedirDatosViaCargo: 'Necesito estos datos para coordinar el envio: nombre, direccion, DNI, codigo postal y localidad.',
+    mensajePedirPedido: 'Escribime tu pedido en un mensaje.',
+    mensajeResumenConfirmacion: 'Este es tu pedido:\n{resumen}\n\n¿Lo confirmas? Responde SI para confirmar, o escribime que queres cambiar.',
+    mensajeDudaConfirmacion: '¿Lo confirmo asi? Responde SI para confirmar, o escribime que queres cambiar.',
+    mensajeCorreccion: 'Perfecto, decime que queres cambiar.',
+    mensajeFinal: 'Ya derivamos tu pedido y lo estamos revisando para que este todo bien.',
+    mensajeFaqNoMatchDerivacion: 'Te voy a derivar con una persona de nuestro equipo para ayudarte.',
+    faqs: [],
+    archivos: []
+};
+
 async function ensureTable() {
     if (!sql) {
         console.error('[BotConfigService] NEON_DATABASE_URL not set, bot config service disabled');
@@ -68,6 +90,7 @@ async function ensureTable() {
         await sql`ALTER TABLE bots ADD COLUMN IF NOT EXISTS menu_config JSONB NOT NULL DEFAULT '{}'::jsonb`;
         await sql`ALTER TABLE bots ADD COLUMN IF NOT EXISTS audio_config JSONB NOT NULL DEFAULT '{}'::jsonb`;
         await sql`ALTER TABLE bots ADD COLUMN IF NOT EXISTS chat_config JSONB NOT NULL DEFAULT '{}'::jsonb`;
+        await sql`ALTER TABLE bots ADD COLUMN IF NOT EXISTS mayorista_config JSONB NOT NULL DEFAULT '{}'::jsonb`;
         await sql`
             CREATE TABLE IF NOT EXISTS turnos (
                 id SERIAL PRIMARY KEY,
@@ -120,7 +143,8 @@ async function getBotConfig(idCliente) {
             bot_type: 'CARRITO',
             calendar_config: { ...DEFAULT_CALENDAR_CONFIG },
             audio_config: { ...DEFAULT_AUDIO_CONFIG },
-            chat_config: { ...DEFAULT_CHAT_CONFIG }
+            chat_config: { ...DEFAULT_CHAT_CONFIG },
+            mayorista_config: { ...DEFAULT_MAYORISTA_CONFIG }
         };
     }
     const cacheKey = `bot_config_${idCliente}`;
@@ -138,7 +162,8 @@ async function getBotConfig(idCliente) {
                 ai_config: { ...DEFAULT_AI_CONFIG },
                 menu_config: { ...DEFAULT_MENU_CONFIG },
                 audio_config: { ...DEFAULT_AUDIO_CONFIG },
-                chat_config: { ...DEFAULT_CHAT_CONFIG }
+                chat_config: { ...DEFAULT_CHAT_CONFIG },
+                mayorista_config: { ...DEFAULT_MAYORISTA_CONFIG }
             };
         } else {
             const row = rows[0];
@@ -149,7 +174,8 @@ async function getBotConfig(idCliente) {
                 ai_config: parseJson(row.ai_config, { ...DEFAULT_AI_CONFIG }),
                 menu_config: parseJson(row.menu_config, { ...DEFAULT_MENU_CONFIG }),
                 audio_config: parseJson(row.audio_config, { ...DEFAULT_AUDIO_CONFIG }),
-                chat_config: parseJson(row.chat_config, { ...DEFAULT_CHAT_CONFIG })
+                chat_config: parseJson(row.chat_config, { ...DEFAULT_CHAT_CONFIG }),
+                mayorista_config: parseJson(row.mayorista_config, { ...DEFAULT_MAYORISTA_CONFIG })
             };
             cfg.calendar_config = {
                 ...DEFAULT_CALENDAR_CONFIG,
@@ -171,6 +197,10 @@ async function getBotConfig(idCliente) {
                 ...DEFAULT_CHAT_CONFIG,
                 ...cfg.chat_config
             };
+            cfg.mayorista_config = {
+                ...DEFAULT_MAYORISTA_CONFIG,
+                ...cfg.mayorista_config
+            };
         }
         cache.set(cacheKey, cfg);
         return cfg;
@@ -180,17 +210,18 @@ async function getBotConfig(idCliente) {
             bot_type: 'CARRITO',
             calendar_config: { ...DEFAULT_CALENDAR_CONFIG },
             audio_config: { ...DEFAULT_AUDIO_CONFIG },
-            chat_config: { ...DEFAULT_CHAT_CONFIG }
+            chat_config: { ...DEFAULT_CHAT_CONFIG },
+            mayorista_config: { ...DEFAULT_MAYORISTA_CONFIG }
         };
     }
 }
 
-async function saveBotConfig(idCliente, { bot_type, calendar_config, ai_config, menu_config, audio_config, chat_config }) {
+async function saveBotConfig(idCliente, { bot_type, calendar_config, ai_config, menu_config, audio_config, chat_config, mayorista_config }) {
     if (!sql || !idCliente) return false;
     try {
         await sql`
-            INSERT INTO bots (id_cliente, bot_type, calendar_config, ai_config, menu_config, audio_config, chat_config, updated_at)
-            VALUES (${idCliente}, ${bot_type || 'CARRITO'}, ${JSON.stringify(calendar_config || {})}, ${JSON.stringify(ai_config || {})}, ${JSON.stringify(menu_config || {})}, ${JSON.stringify(audio_config || {})}, ${JSON.stringify(chat_config || {})}, NOW())
+            INSERT INTO bots (id_cliente, bot_type, calendar_config, ai_config, menu_config, audio_config, chat_config, mayorista_config, updated_at)
+            VALUES (${idCliente}, ${bot_type || 'CARRITO'}, ${JSON.stringify(calendar_config || {})}, ${JSON.stringify(ai_config || {})}, ${JSON.stringify(menu_config || {})}, ${JSON.stringify(audio_config || {})}, ${JSON.stringify(chat_config || {})}, ${JSON.stringify(mayorista_config || {})}, NOW())
             ON CONFLICT (id_cliente) DO UPDATE SET
                 bot_type = EXCLUDED.bot_type,
                 calendar_config = EXCLUDED.calendar_config,
@@ -198,6 +229,7 @@ async function saveBotConfig(idCliente, { bot_type, calendar_config, ai_config, 
                 menu_config = EXCLUDED.menu_config,
                 audio_config = EXCLUDED.audio_config,
                 chat_config = EXCLUDED.chat_config,
+                mayorista_config = EXCLUDED.mayorista_config,
                 updated_at = NOW()
         `;
         cache.del(`bot_config_${idCliente}`);
@@ -431,5 +463,6 @@ module.exports = {
     DEFAULT_CALENDAR_CONFIG,
     DEFAULT_AI_CONFIG,
     DEFAULT_AUDIO_CONFIG,
-    DEFAULT_CHAT_CONFIG
+    DEFAULT_CHAT_CONFIG,
+    DEFAULT_MAYORISTA_CONFIG
 };

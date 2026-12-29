@@ -176,6 +176,18 @@ class StateService {
         this.cache.del(this._getKey(jid) + ':waiting_file');
     }
 
+    setMayoristaFlow(jid, flow) {
+        this.cache.set(this._getKey(jid) + ':mayorista_flow', flow, 7200);
+    }
+
+    getMayoristaFlow(jid) {
+        return this.cache.get(this._getKey(jid) + ':mayorista_flow') || null;
+    }
+
+    clearMayoristaFlow(jid) {
+        this.cache.del(this._getKey(jid) + ':mayorista_flow');
+    }
+
     // ─── Flujo de turnos (Gestor de Turnos / Google Calendar) ───
 
     setWaitingTurnoDate(jid, nodeData) {
