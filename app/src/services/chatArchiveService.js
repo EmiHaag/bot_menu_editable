@@ -241,12 +241,14 @@ class ChatArchiveService extends GoogleAuthBase {
                         if (idx >= 0) {
                             const rowNumber = idx + 2;
                             const existing = rows[idx][3] ? `${rows[idx][3]}\n` : '';
+                            const nombre = String(rows[idx][2] || '').trim() || entry.nombre;
                             await this.sheets.spreadsheets.values.update({
                                 spreadsheetId: meta.spreadsheetId,
-                                range: `${meta.sheetTitle}!D${rowNumber}`,
+                                range: `${meta.sheetTitle}!C${rowNumber}:D${rowNumber}`,
                                 valueInputOption: 'RAW',
-                                requestBody: { values: [[existing + newLines]] }
+                                requestBody: { values: [[nombre, existing + newLines]] }
                             });
+                            rows[idx][2] = nombre;
                             rows[idx][3] = existing + newLines;
                         } else {
                             await this.sheets.spreadsheets.batchUpdate({

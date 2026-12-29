@@ -1082,7 +1082,10 @@ async function startBot(botConfig, forceStart = false) {
                     }
                 }
                 if (finalContent && finalContent.text) {
-                    chatArchiveService.recordMessage(id, { jid, text: finalContent.text, direction: 'bot' });
+                    const nombreContacto = (typeof jid === 'string' && jid.endsWith('@s.whatsapp.net'))
+                        ? (sock.store && sock.store.contacts && sock.store.contacts[jid] && (sock.store.contacts[jid].notify || sock.store.contacts[jid].name))
+                        : '';
+                    chatArchiveService.recordMessage(id, { jid, pushName: nombreContacto || '', text: finalContent.text, direction: 'bot' });
                 }
                 return originalSend(jid, finalContent, opts);
             };
