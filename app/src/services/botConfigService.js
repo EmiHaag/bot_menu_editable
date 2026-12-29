@@ -42,6 +42,14 @@ const DEFAULT_MENU_CONFIG = {
     silence_after_order_minutes: 0
 };
 
+const DEFAULT_AUDIO_CONFIG = {
+    enabled: false
+};
+
+const DEFAULT_CHAT_CONFIG = {
+    enabled: false
+};
+
 async function ensureTable() {
     if (!sql) {
         console.error('[BotConfigService] NEON_DATABASE_URL not set, bot config service disabled');
@@ -58,6 +66,8 @@ async function ensureTable() {
         `;
         await sql`ALTER TABLE bots ADD COLUMN IF NOT EXISTS ai_config JSONB NOT NULL DEFAULT '{}'::jsonb`;
         await sql`ALTER TABLE bots ADD COLUMN IF NOT EXISTS menu_config JSONB NOT NULL DEFAULT '{}'::jsonb`;
+        await sql`ALTER TABLE bots ADD COLUMN IF NOT EXISTS audio_config JSONB NOT NULL DEFAULT '{}'::jsonb`;
+        await sql`ALTER TABLE bots ADD COLUMN IF NOT EXISTS chat_config JSONB NOT NULL DEFAULT '{}'::jsonb`;
         await sql`
             CREATE TABLE IF NOT EXISTS turnos (
                 id SERIAL PRIMARY KEY,
@@ -106,7 +116,12 @@ function parseJson(value, fallback) {
 
 async function getBotConfig(idCliente) {
     if (!sql || !idCliente) {
-        return { bot_type: 'CARRITO', calendar_config: { ...DEFAULT_CALENDAR_CONFIG } };
+        return {
+            bot_type: 'CARRITO',
+            calendar_config: { ...DEFAULT_CALENDAR_CONFIG },
+            audio_config: { ...DEFAULT_AUDIO_CONFIG },
+            chat_config: { ...DEFAULT_CHAT_CONFIG }
+        };
     }
     const cacheKey = `bot_config_${idCliente}`;
     const cached = cache.get(cacheKey);
@@ -121,7 +136,9 @@ async function getBotConfig(idCliente) {
                 bot_type: 'CARRITO',
                 calendar_config: { ...DEFAULT_CALENDAR_CONFIG, business_hours: JSON.parse(JSON.stringify(DEFAULT_CALENDAR_CONFIG.business_hours)) },
                 ai_config: { ...DEFAULT_AI_CONFIG },
-                menu_config: { ...DEFAULT_MENU_CONFIG }
+                menu_config: { ...DEFAULT_MENU_CONFIG },
+                audio_config: { ...DEFAULT_AUDIO_CONFIG },
+                chat_config: { ...DEFAULT_CHAT_CONFIG }
             };
         } else {
             const row = rows[0];
@@ -130,7 +147,9 @@ async function getBotConfig(idCliente) {
                 bot_type: row.bot_type || 'CARRITO',
                 calendar_config: parseJson(row.calendar_config, { ...DEFAULT_CALENDAR_CONFIG }),
                 ai_config: parseJson(row.ai_config, { ...DEFAULT_AI_CONFIG }),
-                menu_config: parseJson(row.menu_config, { ...DEFAULT_MENU_CONFIG })
+                menu_config: parseJson(row.menu_config, { ...DEFAULT_MENU_CONFIG }),
+                audio_config: parseJson(row.audio_config, { ...DEFAULT_AUDIO_CONFIG }),
+                chat_config: parseJson(row.chat_config, { ...DEFAULT_CHAT_CONFIG })
             };
             cfg.calendar_config = {
                 ...DEFAULT_CALENDAR_CONFIG,
@@ -144,26 +163,41 @@ async function getBotConfig(idCliente) {
                 ...DEFAULT_MENU_CONFIG,
                 ...cfg.menu_config
             };
+            cfg.audio_config = {
+                ...DEFAULT_AUDIO_CONFIG,
+                ...cfg.audio_config
+            };
+            cfg.chat_config = {
+                ...DEFAULT_CHAT_CONFIG,
+                ...cfg.chat_config
+            };
         }
         cache.set(cacheKey, cfg);
         return cfg;
     } catch (err) {
         console.error('[BotConfigService] Error reading bot config:', err.message);
-        return { bot_type: 'CARRITO', calendar_config: { ...DEFAULT_CALENDAR_CONFIG } };
+        return {
+            bot_type: 'CARRITO',
+            calendar_config: { ...DEFAULT_CALENDAR_CONFIG },
+            audio_config: { ...DEFAULT_AUDIO_CONFIG },
+            chat_config: { ...DEFAULT_CHAT_CONFIG }
+        };
     }
 }
 
-async function saveBotConfig(idCliente, { bot_type, calendar_config, ai_config, menu_config }) {
+async function saveBotConfig(idCliente, { bot_type, calendar_config, ai_config, menu_config, audio_config, chat_config }) {
     if (!sql || !idCliente) return false;
     try {
         await sql`
-            INSERT INTO bots (id_cliente, bot_type, calendar_config, ai_config, menu_config, updated_at)
-            VALUES (${idCliente}, ${bot_type || 'CARRITO'}, ${JSON.stringify(calendar_config || {})}, ${JSON.stringify(ai_config || {})}, ${JSON.stringify(menu_config || {})}, NOW())
+            INSERT INTO bots (id_cliente, bot_type, calendar_config, ai_config, menu_config, audio_config, chat_config, updated_at)
+            VALUES (${idCliente}, ${bot_type || 'CARRITO'}, ${JSON.stringify(calendar_config || {})}, ${JSON.stringify(ai_config || {})}, ${JSON.stringify(menu_config || {})}, ${JSON.stringify(audio_config || {})}, ${JSON.stringify(chat_config || {})}, NOW())
             ON CONFLICT (id_cliente) DO UPDATE SET
                 bot_type = EXCLUDED.bot_type,
                 calendar_config = EXCLUDED.calendar_config,
                 ai_config = EXCLUDED.ai_config,
                 menu_config = EXCLUDED.menu_config,
+                audio_config = EXCLUDED.audio_config,
+                chat_config = EXCLUDED.chat_config,
                 updated_at = NOW()
         `;
         cache.del(`bot_config_${idCliente}`);
@@ -395,5 +429,7 @@ module.exports = {
     getListaEsperaParaSlot,
     marcarEstadoListaEspera,
     DEFAULT_CALENDAR_CONFIG,
-    DEFAULT_AI_CONFIG
+    DEFAULT_AI_CONFIG,
+    DEFAULT_AUDIO_CONFIG,
+    DEFAULT_CHAT_CONFIG
 };

@@ -29,6 +29,7 @@ const AITranslatorController = require('./controllers/aiTranslatorController');
 const aiUsageService = require('./services/aiUsageService');
 const planService = require('./services/planService');
 const transcriptionService = require('./services/transcriptionService');
+const chatArchiveService = require('./services/chatArchiveService');
 const orderService = require('./services/orderService');
 const dashboard = require('./utils/dashboard');
 const userService = require('./services/userService');
@@ -1068,19 +1069,22 @@ async function startBot(botConfig, forceStart = false) {
         (function wrapSend(translator) {
             const originalSend = sock.sendMessage.bind(sock);
             sock.sendMessage = async function (jid, content, opts) {
+                let finalContent = content;
                 if (content && typeof content === 'object' && content.text && !content._translated) {
                     try {
                         const friendly = await translator.reformulate(content.text, jid);
                         if (friendly && friendly !== content.text) {
-                            const payload = { ...content, text: friendly, _translated: true };
-                            delete payload._translated;
-                            return originalSend(jid, payload, opts);
+                            finalContent = { ...content, text: friendly, _translated: true };
+                            delete finalContent._translated;
                         }
                     } catch (err) {
                         console.error(`[AI] Error traduciendo salida de ${id}:`, err.message);
                     }
                 }
-                return originalSend(jid, content, opts);
+                if (finalContent && finalContent.text) {
+                    chatArchiveService.recordMessage(id, { jid, text: finalContent.text, direction: 'bot' });
+                }
+                return originalSend(jid, finalContent, opts);
             };
         })(aiTranslatorController);
 
@@ -1200,9 +1204,15 @@ async function startBot(botConfig, forceStart = false) {
                             try {
                                 await menuController.sendPresenceTyping(sock, jid);
                                 const esPremium = await planService.verificarPlanPremium(id).catch(() => false);
-                                const segundosUsados = esPremium ? await aiUsageService.getAudioSecondsUsed(id) : aiUsageService.LIMIT_AUDIO_SECONDS;
-                                if (!esPremium || segundosUsados >= aiUsageService.LIMIT_AUDIO_SECONDS) {
-                                    console.log(`${ts()} [${id}] Audio bloqueado de ${jid}: ${esPremium ? 'límite de transcripción alcanzado' : 'cuenta no premium'}`);
+                                const cfg = await botConfigService.getBotConfig(id).catch(() => ({ audio_config: {} }));
+                                const audioHabilitado = !!(cfg && cfg.audio_config && cfg.audio_config.enabled === true);
+                                const segundosUsados = esPremium && audioHabilitado ? await aiUsageService.getAudioSecondsUsed(id) : aiUsageService.LIMIT_AUDIO_SECONDS;
+                                let motivoBloqueo = null;
+                                if (!esPremium) motivoBloqueo = 'cuenta no premium';
+                                else if (!audioHabilitado) motivoBloqueo = 'audios deshabilitados';
+                                else if (segundosUsados >= aiUsageService.LIMIT_AUDIO_SECONDS) motivoBloqueo = 'límite de transcripción alcanzado';
+                                if (motivoBloqueo) {
+                                    console.log(`${ts()} [${id}] Audio bloqueado de ${jid}: ${motivoBloqueo}`);
                                     await sock.sendMessage(jid, { text: mensajeAudio }).catch(() => {});
                                 } else {
                                     console.log(`${ts()} [${id}] Audio from ${jid}: transcribiendo`);
@@ -1288,6 +1298,7 @@ async function startBot(botConfig, forceStart = false) {
                         }
 
                         if (textoEntrante) {
+                            chatArchiveService.recordMessage(id, { jid, pushName: msg.pushName, text: textoEntrante, direction: 'cliente' });
                             // Si hay un archivo/comprobante pendiente y llega texto (no media),
                             // delegar directo al menú (limpia la espera de archivo).
                             const waitingFileText = stateService.getWaitingForFile(jid);
@@ -1390,6 +1401,7 @@ async function main() {
     await botConfigService.ensureTable();
     await llmPromptService.ensureTable();
     await aiUsageService.ensureTable();
+    chatArchiveService.start();
     const aiFewShotService = require('./services/aiFewShotService');
     await aiFewShotService.ensureTables();
     const { ensureMenuTables } = require('./services/menuDbService');

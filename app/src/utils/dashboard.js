@@ -11,6 +11,7 @@ const {
 } = require('googleapis');
 
 const orderService = require('../services/orderService');
+const chatArchiveService = require('../services/chatArchiveService');
 const botConfigService = require('../services/botConfigService');
 const llmPromptService = require('../services/llmPromptService');
 const calendarService = require('../services/googleCalendarService');
@@ -398,7 +399,8 @@ class Dashboard {
                     bot_type: 'CARRITO',
                     calendar_config: {},
                     ai_config: {},
-                    menu_config: {}
+                    menu_config: {},
+                    audio_config: {}
                 });
                 await require('../services/menuDbService').sql`
                     UPDATE bots SET nombre_negocio = ${nombreCliente || ''} WHERE id_cliente = ${idCliente}
@@ -450,6 +452,7 @@ class Dashboard {
 
                 // 4. Borrar spreadsheet de Pedidos (pedidos siguen en Sheets)
                 await orderService.deletePedidosSpreadsheet(id);
+                await chatArchiveService.deleteChatSpreadsheet(id);
 
                 res.redirect('/app/admin?deleted=1');
             } catch (error) {
@@ -1069,6 +1072,9 @@ class Dashboard {
                     bot_type: cfg.bot_type,
                     calendar_config: cfg.calendar_config,
                     ai_config: cfg.ai_config || {},
+                    menu_config: cfg.menu_config || {},
+                    audio_config: cfg.audio_config || {},
+                    chat_config: cfg.chat_config || {},
                     plan: user ? user.plan : 'estandar'
                 });
             } catch (error) {
@@ -1086,19 +1092,19 @@ class Dashboard {
                 }
 
                 const current = await botConfigService.getBotConfig(botId);
-                const { bot_type, calendar_config, ai_config, menu_config } = req.body || {};
+                const { bot_type, calendar_config, ai_config, menu_config, audio_config, chat_config } = req.body || {};
 
                 // Conservar los campos que no vengan en el request (evitar pisar config guardada)
                 const nBotType = typeof bot_type !== 'undefined' ? bot_type : current.bot_type;
                 const nCal = typeof calendar_config !== 'undefined' ? calendar_config : current.calendar_config;
                 const nMenu = typeof menu_config !== 'undefined' ? menu_config : current.menu_config;
 
+                const esPremium = await require('../services/planService').verificarPlanPremium(botId).catch(() => false);
                 let aiCfg = typeof ai_config !== 'undefined' ? ai_config : current.ai_config;
                 if (aiCfg && typeof aiCfg === 'object') {
                     const curAi = current.ai_config || {};
                     // El asistente IA / motor de decisiones (Jev) es exclusivo de premium:
                     // si el comercio no lo es, nunca se deja activado.
-                    const esPremium = await require('../services/planService').verificarPlanPremium(botId).catch(() => false);
                     if (!esPremium) {
                         aiCfg = { ...aiCfg, enabled: false };
                     }
@@ -1110,11 +1116,23 @@ class Dashboard {
                     }
                 }
 
+                let nAudio = typeof audio_config !== 'undefined' ? audio_config : current.audio_config;
+                if (nAudio && typeof nAudio === 'object') {
+                    nAudio = { ...(current.audio_config || {}), ...nAudio, enabled: esPremium ? nAudio.enabled === true : false };
+                }
+
+                let nChat = typeof chat_config !== 'undefined' ? chat_config : current.chat_config;
+                if (nChat && typeof nChat === 'object') {
+                    nChat = { ...(current.chat_config || {}), ...nChat, enabled: esPremium ? nChat.enabled === true : false };
+                }
+
                 const ok = await botConfigService.saveBotConfig(botId, {
                     bot_type: nBotType,
                     calendar_config: nCal,
                     ai_config: aiCfg,
-                    menu_config: nMenu
+                    menu_config: nMenu,
+                    audio_config: nAudio,
+                    chat_config: nChat
                 });
                 if (!ok) return res.status(500).json({ error: 'No se pudo guardar' });
                 res.json({ success: true });
@@ -1184,7 +1202,10 @@ class Dashboard {
                     return res.status(403).json({ error: 'Unauthorized' });
                 }
                 const usedSeconds = await aiUsageService.getAudioSecondsUsed(botId);
+                const cfg = await botConfigService.getBotConfig(botId);
+                const esPremium = await require('../services/planService').verificarPlanPremium(botId).catch(() => false);
                 res.json({
+                    enabled: esPremium && !!(cfg && cfg.audio_config && cfg.audio_config.enabled === true),
                     usedSeconds,
                     limitSeconds: aiUsageService.LIMIT_AUDIO_SECONDS,
                     limitMinutes: aiUsageService.LIMIT_AUDIO_MINUTES,
@@ -1193,6 +1214,26 @@ class Dashboard {
             } catch (error) {
                 console.error('Error obteniendo uso de audios:', error);
                 res.status(500).json({ error: error.message });
+            }
+        });
+
+        router.get('/chats/:clientId', async (req, res) => {
+            try {
+                const botId = req.params.clientId;
+                if (!assertBotAccess(req, botId)) {
+                    return res.status(403).send('Acceso denegado');
+                }
+                let sheetId = await chatArchiveService.getChatSpreadsheetId(botId);
+                if (!sheetId) {
+                    sheetId = await chatArchiveService.createChatSpreadsheet(botId);
+                }
+                if (sheetId) {
+                    return res.redirect(`https://docs.google.com/spreadsheets/d/${sheetId}`);
+                }
+                res.status(500).send('No se pudo crear la hoja de chats.');
+            } catch (error) {
+                console.error('Error al obtener hoja de chats:', error);
+                res.status(500).send('Error al obtener la hoja de chats.');
             }
         });
 
@@ -2561,6 +2602,16 @@ ${helpGuideHTML}
                                     <div id="aiUsageBar" style="height:100%; width:0%; background:#7c3aed; border-radius:5px;"></div>
                                 </div>
                             </div>
+                            <div style="margin-top: 14px; padding: 12px 14px; border:1px solid var(--border-color); border-radius:8px; max-width:480px;">
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                                    <div>
+                                        <div style="font-weight:600; font-size:13px;">Transcripción de audios</div>
+                                        <div class="muted" style="margin:0; font-size:12px;">Si la habilitás, el bot entiende notas de voz de tus clientes.</div>
+                                    </div>
+                                    <button type="button" id="audioToggleBtn" class="btn btn-green schedule-save-btn" onclick="toggleAudioEnabled()">Habilitar</button>
+                                </div>
+                                <span class="schedule-status" id="audioStatus" style="display:block; margin-top:6px;"></span>
+                            </div>
                             <div style="margin-top: 12px; max-width: 480px;">
                                 <div style="display:flex; justify-content:space-between; font-size:12px; color:#444; margin-bottom:4px;">
                                     <span>Uso de transcripcion de audios</span><span id="audioUsageText">-</span>
@@ -2572,6 +2623,26 @@ ${helpGuideHTML}
                             <div class="schedule-actions">
                                 <button class="btn btn-green schedule-save-btn" onclick="saveAiConfig()">Guardar asistente</button>
                                 <span class="schedule-status" id="aiStatus"></span>
+                            </div>
+                        </div>
+                    </div>
+                    ` : ''}
+                    ${(targetUser && targetUser.plan === 'premium') ? `
+                    <div class="schedule-section">
+                        <div class="step-toggle" onclick="toggleStep('chatBody', this)" style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px;">
+                            <div>
+                                <div style="display:inline-block; background:#7c3aed; color:#fff; font-size:11px; font-weight:700; letter-spacing:0.5px; padding:4px 10px; border-radius:4px; margin-bottom:8px;">GUARDAR CHAT · PLAN PREMIUM</div>
+                                <h3>${icon('chatBubbleOvalLeft', 'w-4 h-4 inline')} Guardar chat en base de datos</h3>
+                            </div>
+                            <span class="step-toggle-arrow" style="font-size:14px; color:var(--text-muted); transform:rotate(-90deg);">${icon('chevronDown', 'w-4 h-4 inline')}</span>
+                        </div>
+                        <div class="step-body" id="chatBody" style="display:none;">
+                            <p class="muted">Si lo habilitás, se guardan los mensajes de tus clientes y las respuestas del bot en una planilla privada de tu Drive, con una fila por cliente y por día.</p>
+                            <p class="muted" style="color:#b45309; font-weight:600;">Las conversaciones se borran cada 30 días automáticamente.</p>
+                            <div class="schedule-actions">
+                                <button type="button" id="chatToggleBtn" class="btn btn-green schedule-save-btn" onclick="toggleChatEnabled()">Habilitar</button>
+                                <span class="schedule-status" id="chatStatus"></span>
+                                <a href="/app/chats/${botId}" target="_blank" class="btn btn-pagos" style="margin-left:auto;">${icon('documentText', 'w-4 h-4 inline')} Ver planilla de chats</a>
                             </div>
                         </div>
                     </div>
@@ -3021,6 +3092,8 @@ ${helpGuideHTML}
                         // Arranca colapsado por defecto (solo se ven las de primer nivel).
                         const collapsedTree = new Set(${JSON.stringify(toggleIds)});
                         let currentParent = null;
+                        let audioEnabledState = false;
+                        let chatEnabledState = false;
 
                         // driveFileId de imágenes subidas en la sesión actual del modal (aún no guardadas en BD)
                         let imgSubidasSesion = [];
@@ -3253,6 +3326,7 @@ ${helpGuideHTML}
                                     toggleCartModules();
                                     updateWizardAsk();
                                     loadAiConfig(d);
+                                    loadChatConfig(d);
                                 })
                                 .catch(function(e) { console.error('Error cargando bot config:', e); });
                         }
@@ -3315,6 +3389,74 @@ ${helpGuideHTML}
                             loadAudioUsage();
                         }
 
+                        function renderAudioToggle() {
+                            const btn = document.getElementById('audioToggleBtn');
+                            const status = document.getElementById('audioStatus');
+                            if (btn) btn.textContent = audioEnabledState ? 'Deshabilitar' : 'Habilitar';
+                            if (status) status.textContent = audioEnabledState ? 'Audios habilitados' : 'Audios deshabilitados';
+                        }
+
+                        function loadChatConfig(d) {
+                            const chat = (d && d.chat_config) || {};
+                            chatEnabledState = chat.enabled === true;
+                            renderChatToggle();
+                        }
+
+                        function renderChatToggle() {
+                            const btn = document.getElementById('chatToggleBtn');
+                            const status = document.getElementById('chatStatus');
+                            if (btn) btn.textContent = chatEnabledState ? 'Deshabilitar' : 'Habilitar';
+                            if (status) status.textContent = chatEnabledState ? 'Guardando chats activado' : 'Guardando chats desactivado';
+                        }
+
+                        function toggleChatEnabled() {
+                            const btn = document.getElementById('chatToggleBtn');
+                            const status = document.getElementById('chatStatus');
+                            if (btn) btn.disabled = true;
+                            if (status) status.textContent = 'Guardando...';
+                            fetch('/app/api/bot-config', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ botId: botId, chat_config: { enabled: !chatEnabledState } })
+                            })
+                                .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, body: d }; }); })
+                                .then(function(res) {
+                                    if (!res.ok) throw new Error((res.body && res.body.error) || 'Error al guardar');
+                                    chatEnabledState = !chatEnabledState;
+                                    renderChatToggle();
+                                })
+                                .catch(function() {
+                                    if (status) status.textContent = 'Error al guardar';
+                                })
+                                .finally(function() {
+                                    if (btn) btn.disabled = false;
+                                });
+                        }
+
+                        function toggleAudioEnabled() {
+                            const btn = document.getElementById('audioToggleBtn');
+                            const status = document.getElementById('audioStatus');
+                            if (btn) btn.disabled = true;
+                            if (status) status.textContent = 'Guardando...';
+                            fetch('/app/api/bot-config', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ botId: botId, audio_config: { enabled: !audioEnabledState } })
+                            })
+                                .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, body: d }; }); })
+                                .then(function(res) {
+                                    if (!res.ok) throw new Error((res.body && res.body.error) || 'Error al guardar');
+                                    audioEnabledState = !audioEnabledState;
+                                    renderAudioToggle();
+                                })
+                                .catch(function() {
+                                    if (status) status.textContent = 'Error al guardar';
+                                })
+                                .finally(function() {
+                                    if (btn) btn.disabled = false;
+                                });
+                        }
+
                         function loadAudioUsage() {
                             const textEl = document.getElementById('audioUsageText');
                             const barEl = document.getElementById('audioUsageBar');
@@ -3330,6 +3472,10 @@ ${helpGuideHTML}
                                             barEl.style.width = pct + '%';
                                             barEl.style.background = pct >= 100 ? '#dc2626' : (pct >= 80 ? '#d97706' : '#7c3aed');
                                         }
+                                    }
+                                    if (d && typeof d.enabled === 'boolean') {
+                                        audioEnabledState = d.enabled;
+                                        renderAudioToggle();
                                     }
                                 })
                                 .catch(function() {});
