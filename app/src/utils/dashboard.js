@@ -1132,9 +1132,11 @@ class Dashboard {
                 let nBotType = typeof bot_type !== 'undefined' ? bot_type : current.bot_type;
                 if (req.user.idCliente !== 'admin') {
                     const currentIsCustom = typeof current.bot_type === 'string' && current.bot_type.startsWith('custom_');
-                    const newIsCustom = typeof nBotType === 'string' && nBotType.startsWith('custom_');
+                    const requestedIsCustom = typeof bot_type === 'string' && bot_type.startsWith('custom_');
+                    if (requestedIsCustom || (currentIsCustom && typeof bot_type !== 'undefined' && bot_type !== current.bot_type)) {
+                        return res.status(403).json({ error: 'Tipo de bot reservado a administradores' });
+                    }
                     if (currentIsCustom) nBotType = current.bot_type;
-                    if (newIsCustom) return res.status(403).json({ error: 'Tipo de bot reservado a administradores' });
                 }
                 if (botId !== 'cli_854428ee' && typeof mayorista_config !== 'undefined') {
                     return res.status(403).json({ error: 'Configuracion mayorista no disponible para este cliente' });
