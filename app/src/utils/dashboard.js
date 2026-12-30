@@ -1134,7 +1134,7 @@ class Dashboard {
                     const currentIsCustom = typeof current.bot_type === 'string' && current.bot_type.startsWith('custom_');
                     const newIsCustom = typeof nBotType === 'string' && nBotType.startsWith('custom_');
                     if (currentIsCustom) nBotType = current.bot_type;
-                    if (newIsCustom && botId !== 'cli_854428ee') return res.status(403).json({ error: 'Tipo de bot reservado a administradores' });
+                    if (newIsCustom) return res.status(403).json({ error: 'Tipo de bot reservado a administradores' });
                 }
                 if (botId !== 'cli_854428ee' && typeof mayorista_config !== 'undefined') {
                     return res.status(403).json({ error: 'Configuracion mayorista no disponible para este cliente' });
