@@ -137,8 +137,12 @@ class Dashboard {
 
         router.post('/api/upload-mayorista-archivo', uploadImage.single('imagen'), async (req, res) => {
             try {
-                if (req.user.idCliente !== 'admin') {
-                    return res.status(403).json({ success: false, error: 'Solo administradores' });
+                const botId = getBotIdFromReq(req);
+                if (!assertBotAccess(req, botId)) {
+                    return res.status(403).json({ success: false, error: 'Unauthorized' });
+                }
+                if (botId !== 'cli_854428ee') {
+                    return res.status(403).json({ success: false, error: 'No disponible para este cliente' });
                 }
                 const file = req.file;
                 if (!file) return res.status(400).json({ success: false, error: 'No se recibi\u00f3 archivo' });
@@ -148,7 +152,6 @@ class Dashboard {
                 }
                 const GoogleDriveService = require('../services/googleDriveService');
                 const imageOptimizerService = require('../services/imageOptimizerService');
-                const botId = getBotIdFromReq(req);
                 const folderId = await GoogleDriveService.getOrCreateImagesFolder(botId);
                 const buffer = isPdf ? file.buffer : await imageOptimizerService.optimizarImagen(file.buffer);
                 const ext = isPdf ? 'pdf' : 'jpg';
@@ -1131,7 +1134,10 @@ class Dashboard {
                     const currentIsCustom = typeof current.bot_type === 'string' && current.bot_type.startsWith('custom_');
                     const newIsCustom = typeof nBotType === 'string' && nBotType.startsWith('custom_');
                     if (currentIsCustom) nBotType = current.bot_type;
-                    if (newIsCustom) return res.status(403).json({ error: 'Tipo de bot reservado a administradores' });
+                    if (newIsCustom && botId !== 'cli_854428ee') return res.status(403).json({ error: 'Tipo de bot reservado a administradores' });
+                }
+                if (botId !== 'cli_854428ee' && typeof mayorista_config !== 'undefined') {
+                    return res.status(403).json({ error: 'Configuracion mayorista no disponible para este cliente' });
                 }
                 const nCal = typeof calendar_config !== 'undefined' ? calendar_config : current.calendar_config;
                 const nMenu = typeof menu_config !== 'undefined' ? menu_config : current.menu_config;
@@ -2325,7 +2331,7 @@ ${helpGuideHTML}
                                 <option value="CARRITO">${icon('shoppingCart', 'w-4 h-4 inline')} Bot de Catálogo / Carrito de Compras (Ventas, Menú, Productos)</option>
                                 <option value="TURNOS">${icon('calendar', 'w-4 h-4 inline')} Bot Gestor de Turnos / Agenda (Reservas, Citas)</option>
                                 <option value="FAQ">${icon('questionMarkCircle', 'w-4 h-4 inline')} Bot de Consultas Generales / FAQ</option>
-                                ${isAdmin ? '<option value="custom_milton">' + icon('sparkles', 'w-4 h-4 inline') + ' Flujo Mayorista Personalizado (Milton)</option>' : ''}
+                                ${(isAdmin || botId === 'cli_854428ee') ? '<option value="custom_milton">' + icon('sparkles', 'w-4 h-4 inline') + ' Flujo Mayorista Personalizado (Milton)</option>' : ''}
                             </select>
                         </div>
 
@@ -2703,7 +2709,7 @@ ${helpGuideHTML}
                         </div>
                     </div>
                     ` : ''}
-                    ${isAdmin ? `
+                    ${(isAdmin || botId === 'cli_854428ee') ? `
                     <div class="schedule-section" id="mayoristaSection" style="display:none;">
                         <div class="step-toggle" onclick="toggleStep('mayoristaBody', this)" style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px;">
                             <div>
