@@ -3599,28 +3599,32 @@ ${helpGuideHTML}
                             const input = document.getElementById('mayArchivosInput');
                             const st = document.getElementById('mayArchivosStatus');
                             if (!input || !input.files || !input.files.length) return;
-                            const fotos = mayoristaArchivos.filter(function(a) { return a.tipo !== 'pdf'; }).length;
-                            const pdfs = mayoristaArchivos.filter(function(a) { return a.tipo === 'pdf'; }).length;
+                            let fotos = mayoristaArchivos.filter(function(a) { return a.tipo !== 'pdf'; }).length;
+                            let pdfs = mayoristaArchivos.filter(function(a) { return a.tipo === 'pdf'; }).length;
+                            let errores = 0;
                             for (const file of Array.from(input.files)) {
                                 const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
-                                if (isPdf && pdfs >= 5) { if (st) st.textContent = 'M\u00e1ximo 5 PDF'; continue; }
-                                if (!isPdf && fotos >= 10) { if (st) st.textContent = 'M\u00e1ximo 10 fotos'; continue; }
-                                    const fd = new FormData();
-                                    fd.append('imagen', file);
-                                    if (st) st.textContent = 'Subiendo ' + file.name + '...';
-                                    try {
-                                        const r = await fetch('/app/api/upload-mayorista-archivo', { method: 'POST', body: fd });
-                                        const d = await r.json();
-                                        if (!d || !d.success || !d.archivo || !d.archivo.url) throw new Error(d && d.error ? d.error : 'Sin URL');
-                                        mayoristaArchivos.push(d.archivo);
-                                        if (isPdf) pdfs++; else fotos++;
-                                    } catch (e) {
-                                        if (st) st.textContent = 'Error subiendo ' + file.name + ': ' + e.message;
-                                    }
+                                if (isPdf && pdfs >= 5) { if (st) st.textContent = 'M\u00e1ximo 5 PDF'; errores++; continue; }
+                                if (!isPdf && fotos >= 10) { if (st) st.textContent = 'M\u00e1ximo 10 fotos'; errores++; continue; }
+                                const fd = new FormData();
+                                fd.append('imagen', file);
+                                fd.append('botId', typeof botId !== 'undefined' ? botId : '');
+                                if (st) st.textContent = 'Subiendo ' + file.name + '...';
+                                try {
+                                    const r = await fetch('/app/api/upload-mayorista-archivo', { method: 'POST', body: fd });
+                                    const d = await r.json();
+                                    if (!d || !d.success || !d.archivo || !d.archivo.url) throw new Error(d && d.error ? d.error : 'Sin URL');
+                                    mayoristaArchivos.push(d.archivo);
+                                    if (isPdf) pdfs++; else fotos++;
+                                    renderMayoristaArchivos();
+                                } catch (e) {
+                                    errores++;
+                                    if (st) st.textContent = 'Error subiendo ' + file.name + ': ' + (e && e.message ? e.message : e);
+                                }
                             }
                             input.value = '';
                             renderMayoristaArchivos();
-                            if (st) st.textContent = '';
+                            if (st) st.textContent = errores ? st.textContent : 'Archivo(s) cargado(s). No olvides guardar.';
                         }
 
                          function renderVendedorContactos(contactos) {

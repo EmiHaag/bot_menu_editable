@@ -1307,7 +1307,7 @@ async function startBot(botConfig, forceStart = false) {
                             if (botCfgCustom && typeof botCfgCustom.bot_type === 'string' && botCfgCustom.bot_type.startsWith('custom_')) {
                                 const resMay = await mayoristaFlowService.handleMayoristaMessage({
                                     sock, jid, text: textoEntrante, pushName: msg.pushName,
-                                    idCliente: id, stateService, aiConfig: botCfgCustom.ai_config
+                                    idCliente: id, stateService, aiConfig: botCfgCustom.ai_config, menuController
                                 }).catch(() => ({ handled: false }));
                                 if (resMay && resMay.handled) {
                                     if (resMay.reply) {
