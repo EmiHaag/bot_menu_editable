@@ -92,6 +92,61 @@ function findFaqAnswer(text, faqs) {
     return bestScore >= 2 ? best : null;
 }
 
+function extractLocalidadMencionada(text) {
+    const m = String(text || '').match(/(?:env[ií]os?\s+a|lleg[aá]n\s+a|reparto\s+en|env[ií]o\s+a|hacen\s+env[ií]os?\s+a|venden\s+en|est[aá]n\s+en)\s+([a-zA-Z\u00e1\u00e9\u00ed\u00f3\u00fa\u00f1\s]{2,40})/i);
+    if (!m) return '';
+    return norm(m[1].split(/[.,;!?]|\b(?:y|o|tambi[eé]n|por|para)\b/i)[0]);
+}
+
+function heuristicIntencion(text, cfg) {
+    const n = norm(text);
+    const loc = findLocalidad(text, cfg.localidadesAtendidas || []);
+    const mencionada = extractLocalidadMencionada(text);
+    if (/(hola|buenas|buen dia|consulta|informacion|precio|precios|producto|productos|comprar|compra|mayorista|envio|envios|donde|estan|ubicacion|localidad|reparto|catalogo|lista| precio| cotizacion)/.test(n)) {
+        return { accion: 'venta', localidad: loc ? loc.nombre : null, localidadMencionada: mencionada || null };
+    }
+    return { accion: 'otro', localidad: loc ? loc.nombre : null, localidadMencionada: mencionada || null };
+}
+
+async function clasificarIntencion(text, cfg) {
+    const openai = getClient();
+    if (!openai) return heuristicIntencion(text, cfg);
+    const faqs = (Array.isArray(cfg.faqs) ? cfg.faqs : []).map((f, i) => `${i + 1}. P: ${f && f.pregunta || ''} | R: ${f && f.respuesta || ''}`).join('\n');
+    const locs = (Array.isArray(cfg.localidadesAtendidas) ? cfg.localidadesAtendidas : []).map(l => `${l && (l.nombre || l.localidad || '')}${l && (l.diasReparto || l.dias) ? ' (' + (l.diasReparto || l.dias) + ')' : ''}`).join(', ');
+    const pasos = [
+        '1) Saludo y presentacion',
+        '2) Preguntar de que localidad es el cliente',
+        '3) Si la localidad es atendida: confirmar localidad y dias de reparto, enviar fotos/PDF, pedir nombre, tomar pedido, resumir y confirmar, guardar pedido, derivar',
+        '4) Si la localidad NO es atendida: ofrecer VIA CARGO, si acepta pedir nombre, direccion, DNI, codigo postal y localidad, tomar pedido, resumir y confirmar, guardar pedido, derivar',
+        '5) Preguntas frecuentes (FAQ) y derivacion a un asesor'
+    ].join('\n');
+    try {
+        const r = await openai.chat.completions.create({
+            model: 'gpt-4o-mini',
+            temperature: 0,
+            response_format: { type: 'json_object' },
+            messages: [
+                { role: 'system', content: 'Sos el clasificador comercial de un negocio mayorista. Analizá el mensaje de un cliente que llegó desde publicidad y devolvé SOLO un JSON con: {"accion":"faq|venta|saludo|otro","indice_faq":número o null,"localidad":"nombre de localidad mencionada o null","interes":true/false}. accion=faq si coincide con alguna pregunta frecuente aunque no sea literal; accion=venta si pregunta por envios, localidades, donde estan, precios, productos, quiere comprar o entra en algun paso de la secuencia de ventas; accion=saludo si saluda o muestra interes inicial sin pregunta concreta; accion=otro si no tiene relacion. No inventes datos que no esten en el mensaje.' },
+                { role: 'user', content: `Mensaje del cliente: ${text}\n\nLocalidades atendidas: ${locs || '(ninguna configurada)'}\nPreguntas frecuentes:\n${faqs || '(ninguna)'}\nSecuencia de ventas:\n${pasos}` }
+            ]
+        }, { timeout: 15000 });
+        const raw = r.choices?.[0]?.message?.content || '';
+        const data = JSON.parse(raw);
+        const accion = ['faq', 'venta', 'saludo', 'otro'].includes(data.accion) ? data.accion : 'otro';
+        const idx = Number(data.indice_faq);
+        return {
+            accion,
+            indice_faq: Number.isInteger(idx) && idx >= 1 ? idx : null,
+            localidad: data.localidad ? norm(data.localidad) : null,
+            localidadMencionada: null,
+            interes: !!data.interes
+        };
+    } catch (e) {
+        console.error('[MayoristaFlow] Error clasificando intencion:', e.message);
+        return heuristicIntencion(text, cfg);
+    }
+}
+
 async function classifyConfirmation(text, resumen) {
     if (isAffirmative(text) && !looksLikeCorrection(text)) return 'confirm';
     if (looksLikeCorrection(text)) return 'change';
@@ -235,6 +290,71 @@ async function guardarPedido(stateService, idCliente, jid, flow, resumen) {
     });
 }
 
+async function iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, stateService, flow, loc, nombreBot }) {
+    flow.step = 'esperando_nombre_atendida';
+    flow.localidad = loc.nombre;
+    flow.diasReparto = loc.diasReparto || '';
+    flow.viaCargo = false;
+    flow.datos = { localidad: loc.nombre };
+    setMayoristaFlow(stateService, jid, flow);
+    const msg = fmt(cfg.mensajeLocalidadAtendida || 'Perfecto, llegamos a {localidad}.', { nombreBot, localidad: loc.nombre, diasReparto: loc.diasReparto || '' });
+    if (msg) { await typing(sock, jid, menuController); await sock.sendMessage(jid, { text: msg }).catch(() => {}); }
+    await sendFiles(sock, jid, cfg, menuController);
+    return { handled: true, reply: fmt(cfg.mensajePedirDatosAtendida || 'Decime tu nombre para continuar.', { nombreBot, localidad: loc.nombre }) };
+}
+
+async function handleMensajeSinDisparador({ sock, jid, text, pushName, idCliente, stateService, cfg, aiCfg, menuController }) {
+    const nombreBot = cfg.nombreBot || 'Jimena';
+    const t = String(text || '').trim();
+    const n = norm(t);
+
+    const faqMatch = findFaqAnswer(t, cfg.faqs || []);
+    if (faqMatch) return { handled: true, reply: faqMatch };
+
+    const locDirecta = findLocalidad(t, cfg.localidadesAtendidas || []);
+    if (locDirecta) {
+        const flow = { step: 'esperando_localidad', startedAt: Date.now() };
+        return await iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, stateService, flow, loc: locDirecta, nombreBot });
+    }
+
+    const intent = await clasificarIntencion(t, cfg);
+
+    if (intent.accion === 'faq' && intent.indice_faq) {
+        const faq = (Array.isArray(cfg.faqs) ? cfg.faqs : [])[intent.indice_faq - 1];
+        if (faq && faq.respuesta) return { handled: true, reply: faq.respuesta };
+    }
+    if (intent.accion === 'faq') {
+        const faqPorIa = findFaqAnswer(t, cfg.faqs || []);
+        if (faqPorIa) return { handled: true, reply: faqPorIa };
+    }
+
+    const locMencionada = intent.localidad || intent.localidadMencionada || extractLocalidadMencionada(t);
+    if (locMencionada) {
+        const locConfirmada = findLocalidad(locMencionada, cfg.localidadesAtendidas || []);
+        if (locConfirmada) {
+            const flow = { step: 'esperando_localidad', startedAt: Date.now() };
+            return await iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, stateService, flow, loc: locConfirmada, nombreBot });
+        }
+        const flow = { step: 'esperando_decision_via_cargo', localidadIntentada: locMencionada, startedAt: Date.now() };
+        setMayoristaFlow(stateService, jid, flow);
+        return { handled: true, reply: fmt(cfg.mensajeNoAtendidaViaCargo || 'Por el momento no llegamos a esa localidad. Podemos enviar por VIA CARGO (a confirmar). ¿Queres coordinar envio por VIA CARGO? Responde SI o NO.', { nombreBot, localidad: locMencionada }) };
+    }
+
+    if (intent.accion === 'venta' || intent.accion === 'saludo') {
+        const flow = { step: 'esperando_localidad', startedAt: Date.now() };
+        setMayoristaFlow(stateService, jid, flow);
+        let saludo = fmt(cfg.saludoPresentacion || 'Hola! Mi nombre es {nombreBot}. ¿De qué localidad sos?', { nombreBot });
+        if (/(donde|estan|ubicacion|localidades|reparto)/.test(n) && Array.isArray(cfg.localidadesAtendidas) && cfg.localidadesAtendidas.length) {
+            const lista = cfg.localidadesAtendidas.map(l => `• ${(l && (l.nombre || l.localidad)) || ''}${l && (l.diasReparto || l.dias) ? ' (' + (l.diasReparto || l.dias) + ')' : ''}`).join('\n');
+            saludo += `\n\nLocalidades con reparto:\n${lista}`;
+            if (!/localidad/i.test(saludo)) saludo += '\n\n¿De qué localidad sos?';
+        }
+        return { handled: true, reply: saludo };
+    }
+
+    return { handled: true, reply: `Hola! Soy ${nombreBot}. ¿Te interesa comprar al por mayor? Contame qué estás buscando o de qué localidad sos.` };
+}
+
 async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, stateService, aiConfig, menuController }) {
     const botCfg = await getBotConfig(idCliente);
     const cfg = botCfg.mayorista_config || {};
@@ -255,7 +375,9 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
     }
 
     if (!flow) {
-        if (!triggerMatches(t, cfg)) return { handled: false };
+        if (!triggerMatches(t, cfg)) {
+            return await handleMensajeSinDisparador({ sock, jid, text: t, pushName, idCliente, stateService, cfg, aiCfg, menuController });
+        }
         flow = { step: 'esperando_localidad', startedAt: Date.now() };
         setMayoristaFlow(stateService, jid, flow);
         const saludo = fmt(cfg.saludoPresentacion || 'Hola! Mi nombre es {nombreBot}. Â¿De quÃ© localidad sos?', { nombreBot });
@@ -265,22 +387,12 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
     if (flow.step === 'esperando_localidad') {
         const loc = findLocalidad(t, cfg.localidadesAtendidas || []);
         if (loc) {
-            flow.step = 'esperando_nombre_atendida';
-            flow.localidad = loc.nombre;
-            flow.diasReparto = loc.diasReparto || '';
-            flow.viaCargo = false;
-            flow.datos = { localidad: loc.nombre };
-            setMayoristaFlow(stateService, jid, flow);
-            const msg = fmt(cfg.mensajeLocalidadAtendida || 'Perfecto, llegamos a {localidad}.', { nombreBot, localidad: loc.nombre, diasReparto: loc.diasReparto || '' });
-            if (msg) { await typing(sock, jid, menuController); await sock.sendMessage(jid, { text: msg }).catch(() => {}); }
-            await sendFiles(sock, jid, cfg, menuController);
-            const pedir = fmt(cfg.mensajePedirDatosAtendida || 'Decime tu nombre para continuar.', { nombreBot, localidad: loc.nombre });
-            return { handled: true, reply: pedir };
+            return await iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, stateService, flow, loc, nombreBot });
         }
         flow.step = 'esperando_decision_via_cargo';
         flow.localidadIntentada = t;
         setMayoristaFlow(stateService, jid, flow);
-        return { handled: true, reply: cfg.mensajeNoAtendidaViaCargo || 'Por el momento no llegamos a esa localidad. Podemos enviar por VIA CARGO (a confirmar). Â¿Queres coordinar envio por VIA CARGO? Responde SI o NO.' };
+        return { handled: true, reply: fmt(cfg.mensajeNoAtendidaViaCargo || 'Por el momento no llegamos a esa localidad. Podemos enviar por VIA CARGO (a confirmar). Â¿Queres coordinar envio por VIA CARGO? Responde SI o NO.', { nombreBot, localidad: t }) };
     }
 
     if (flow.step === 'esperando_decision_via_cargo') {
