@@ -320,7 +320,7 @@ async function iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, sta
     flow.viaCargo = false;
     flow.datos = { localidad: loc.nombre };
     setMayoristaFlow(stateService, jid, flow);
-    const msg = fmt(cfg.mensajeLocalidadAtendida || 'Perfecto, llegamos a {localidad}.', { nombreBot, localidad: loc.nombre, diasReparto: loc.diasReparto || '', nombre: nombreCliente || '' });
+    const msg = fmt(cfg.mensajeLocalidadAtendida || 'Perfecto, llegamos a {localidad}.', { nombreBot, localidad: loc.nombre, diasReparto: loc.diasReparto || '', nombre_cliente: nombreCliente || '', nombre: nombreCliente || '' });
     if (msg) { await typing(sock, jid, menuController); await sock.sendMessage(jid, { text: msg }).catch(() => {}); }
     await sendFiles(sock, jid, cfg, menuController);
     return { handled: true, reply: fmt(cfg.mensajePedirDatosAtendida || 'Decime tu nombre para continuar.', { nombreBot, localidad: loc.nombre }) };
@@ -428,7 +428,7 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
             flow.datos = { localidad: flow.localidadIntentada || '' };
             setMayoristaFlow(stateService, jid, flow);
             const acepta = cfg.mensajeAceptaViaCargo || 'Perfecto, coordinamos por VIA CARGO (a confirmar).';
-            const atendida = fmt(cfg.mensajeLocalidadAtendida || '', { nombreBot, localidad: flow.localidadIntentada || 'tu localidad', diasReparto: '', nombre: pushName || (flow.datos && flow.datos.nombre) || '' });
+            const atendida = fmt(cfg.mensajeLocalidadAtendida || '', { nombreBot, localidad: flow.localidadIntentada || 'tu localidad', diasReparto: '', nombre_cliente: pushName || (flow.datos && flow.datos.nombre) || '', nombre: pushName || (flow.datos && flow.datos.nombre) || '' });
             if (acepta) { await typing(sock, jid, menuController); await sock.sendMessage(jid, { text: acepta }).catch(() => {}); }
             if (atendida) { await typing(sock, jid, menuController); await sock.sendMessage(jid, { text: atendida }).catch(() => {}); }
             await sendFiles(sock, jid, cfg, menuController);

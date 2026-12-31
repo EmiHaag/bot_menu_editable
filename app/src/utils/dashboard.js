@@ -2816,7 +2816,7 @@ ${helpGuideHTML}
                                 <label><span class="may-step-badge">Paso 5</span> Localidades atendidas (una por línea: Nombre|Días de reparto)
                                     <textarea id="mayLocalidades" rows="5" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label><span class="may-step-badge">Paso 6</span> Mensaje localidad atendida (usar {localidad}, {diasReparto}, {nombreBot}, {nombre})
+                                <label><span class="may-step-badge">Paso 6</span> Mensaje localidad atendida (usar {localidad}, {diasReparto}, {nombreBot}, {nombre_cliente})
                                     <textarea id="mayMsjAtendida" rows="3" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
                                 <label><span class="may-step-badge">Paso 7</span> Pedir nombre (localidad atendida)
