@@ -2843,6 +2843,7 @@ ${helpGuideHTML}
                                 <label><span class="may-step-badge">Paso 14</span> Duda en la confirmación
                                     <textarea id="mayDudaConfirmacion" rows="2" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
+                                <div style="font-size:12px; color:#047857; margin-top:4px; margin-bottom:10px;">Una vez confirmado, el bot no responderá por período de 6 horas.</div>
                                 <label><span class="may-step-badge">Paso 15</span> Mensaje final tras confirmar
                                     <textarea id="mayMsjFinal" rows="3" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
