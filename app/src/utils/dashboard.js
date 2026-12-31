@@ -200,7 +200,7 @@ class Dashboard {
             }
         });
 
-        router.post('/api/borrar-mayorista-archivo', async (req, res) => {
+        router.post('/api/borrar-mayorista-archivo', uploadImage.none(), async (req, res) => {
             try {
                 const botId = getBotIdFromReq(req);
                 if (!assertBotAccess(req, botId)) {
@@ -3585,11 +3585,11 @@ ${helpGuideHTML}
                                     const st = document.getElementById('mayArchivosStatus');
                                     const id = a.driveFileId || (String(a.url || '').match(/\\/d\\/([a-zA-Z0-9_-]+)/) || [])[1] || '';
                                     if (st) st.textContent = 'Borrando ' + (a.nombre || 'archivo') + '...';
-                                    const fd = new FormData();
-                                    fd.append('botId', typeof botId !== 'undefined' ? botId : '');
-                                    fd.append('driveFileId', id);
-                                    fd.append('url', a.url || '');
-                                    fetch('/app/api/borrar-mayorista-archivo', { method: 'POST', body: fd })
+                                    fetch('/app/api/borrar-mayorista-archivo', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({ botId: typeof botId !== 'undefined' ? botId : '', driveFileId: id, url: a.url || '' })
+                                    })
                                         .then(function(r) { return r.json(); })
                                         .then(function(d) {
                                             if (!d || !d.success) throw new Error(d && d.error ? d.error : 'Error al borrar');
