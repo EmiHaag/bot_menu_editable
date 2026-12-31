@@ -193,6 +193,14 @@ class Dashboard {
                         errores.push({ nombre: file.originalname, error: e.message });
                     }
                 }
+                if (archivos.length > 0) {
+                    const cfgActual = botCfg.mayorista_config || {};
+                    const guardados = await botConfigService.saveBotConfig(botId, {
+                        ...botCfg,
+                        mayorista_config: { ...cfgActual, archivos: [...actuales, ...archivos] }
+                    });
+                    if (!guardados) console.error('[Dashboard] No se pudo persistir archivos mayoristas en bot_config');
+                }
                 res.json({ success: archivos.length > 0, archivos, errores });
             } catch (error) {
                 console.error('[Dashboard] Error subiendo archivo mayorista:', error.message);
@@ -3710,7 +3718,7 @@ ${helpGuideHTML}
                                 d.archivos.forEach(function(a) { mayoristaArchivos.push(a); });
                                 renderMayoristaArchivos();
                                 const errores = Array.isArray(d.errores) ? d.errores : [];
-                                if (st) st.textContent = (d.archivos.length ? d.archivos.length + ' archivo(s) cargado(s). No olvides guardar.' : '') + (errores.length ? ' Error: ' + errores.map(function(e) { return (e.nombre || 'archivo') + ': ' + e.error; }).join('; ') : '');
+                                if (st) st.textContent = (d.archivos.length ? d.archivos.length + ' archivo(s) cargado(s).' : '') + (errores.length ? ' Error: ' + errores.map(function(e) { return (e.nombre || 'archivo') + ': ' + e.error; }).join('; ') : '');
                             } catch (e) {
                                 if (st) st.textContent = 'Error subiendo: ' + (e && e.message ? e.message : e);
                             }
