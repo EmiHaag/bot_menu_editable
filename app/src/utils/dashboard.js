@@ -135,7 +135,22 @@ class Dashboard {
             }
         });
 
-        router.post('/api/upload-mayorista-archivo', uploadImage.array('imagen', 15), async (req, res) => {
+        const uploadMayorista = multer({
+            storage: multer.memoryStorage(),
+            limits: { fileSize: 25 * 1024 * 1024, files: 15 }
+        });
+        const parseMayoristaUpload = (req, res, next) => {
+            uploadMayorista.array('imagen', 15)(req, res, (err) => {
+                if (!err) return next();
+                console.error('[Dashboard] Error multer upload mayorista:', err.message);
+                const msg = err.code === 'LIMIT_FILE_SIZE' ? 'Archivo demasiado grande (m\u00e1x 25 MB)'
+                    : err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE' ? 'M\u00e1ximo 15 archivos por vez'
+                    : err.message;
+                return res.status(400).json({ success: false, error: msg });
+            });
+        };
+
+        router.post('/api/upload-mayorista-archivo', parseMayoristaUpload, async (req, res) => {
             try {
                 const botId = getBotIdFromReq(req);
                 if (!assertBotAccess(req, botId)) {
@@ -3669,14 +3684,21 @@ ${helpGuideHTML}
                             const st = document.getElementById('mayArchivosStatus');
                             if (!input || !input.files || !input.files.length) return;
                             const files = Array.from(input.files);
+                            if (files.length > 15) {
+                                if (st) st.textContent = 'M\u00e1ximo 15 archivos por vez';
+                                input.value = '';
+                                return;
+                            }
                             const fd = new FormData();
                             fd.append('botId', typeof botId !== 'undefined' ? botId : '');
                             files.forEach(function(f) { fd.append('imagen', f); });
                             if (st) st.textContent = 'Subiendo ' + files.length + ' archivo(s)...';
                             try {
                                 const r = await fetch('/app/api/upload-mayorista-archivo', { method: 'POST', body: fd });
-                                const d = await r.json();
-                                if (!r.ok || !d || !Array.isArray(d.archivos)) throw new Error(d && d.error ? d.error : 'Error al subir');
+                                const raw = await r.text();
+                                let d;
+                                try { d = JSON.parse(raw); } catch (_) { d = { error: 'Error del servidor (' + r.status + '): ' + raw.slice(0, 200) }; }
+                                if (!r.ok || !d || !Array.isArray(d.archivos)) throw new Error(d && d.error ? d.error : 'Error al subir (' + r.status + ')');
                                 d.archivos.forEach(function(a) { mayoristaArchivos.push(a); });
                                 renderMayoristaArchivos();
                                 const errores = Array.isArray(d.errores) ? d.errores : [];
