@@ -194,12 +194,27 @@ async function sendFiles(sock, jid, cfg, menuController) {
     }
 }
 
+const ERROR_DERIVACION = 'hubo un error al intentar derivar esta conversación, aguarda a que veamos este mensaje por favor';
+
+function getTelefonoDerivacion(cfg, aiCfg) {
+    return String(cfg.telefonoDerivacion || (aiCfg && aiCfg.vendedor && aiCfg.vendedor.contactos && aiCfg.vendedor.contactos[0] && aiCfg.vendedor.contactos[0].telefono) || (aiCfg && aiCfg.vendedor && aiCfg.vendedor.telefono) || '').replace(/\D/g, '');
+}
+
 async function notifyDerivacion(sock, cfg, aiCfg, payload) {
-    const tel = String(cfg.telefonoDerivacion || (aiCfg && aiCfg.vendedor && aiCfg.vendedor.contactos && aiCfg.vendedor.contactos[0] && aiCfg.vendedor.contactos[0].telefono) || (aiCfg && aiCfg.vendedor && aiCfg.vendedor.telefono) || '').replace(/\D/g, '');
-    if (!tel) return;
+    const tel = getTelefonoDerivacion(cfg, aiCfg);
+    if (!tel) {
+        console.error('[MayoristaFlow] Derivacion omitida: no hay telefono configurado');
+        return false;
+    }
     const jidV = tel.includes('@') ? tel : `${tel}@s.whatsapp.net`;
     const msg = `Nuevo pedido mayorista confirmado\nNegocio: ${payload.negocio}\nCliente: ${payload.nombre || '-'}\nTelefono: ${payload.telefono || '-'}\nLocalidad: ${payload.localidad || '-'}\nDNI: ${payload.dni || '-'}\nCP: ${payload.codigoPostal || '-'}\nDireccion: ${payload.direccion || '-'}\nVia cargo: ${payload.viaCargo ? 'SI' : 'NO'}\n\nPedido:\n${payload.pedido}`;
-    try { await sock.sendMessage(jidV, { text: msg }); } catch (e) { console.error('[MayoristaFlow] Error avisando derivacion:', e.message); }
+    try {
+        await sock.sendMessage(jidV, { text: msg });
+        return true;
+    } catch (e) {
+        console.error('[MayoristaFlow] Error avisando derivacion:', e.message);
+        return false;
+    }
 }
 
 async function guardarPedido(stateService, idCliente, jid, flow, resumen) {
@@ -314,14 +329,18 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
         if (!looksLikeOrder(t)) {
             const faq = findFaqAnswer(t, cfg.faqs || []);
             if (faq) return { handled: true, reply: faq };
-            const tel = String(cfg.telefonoDerivacion || (aiCfg && aiCfg.vendedor && aiCfg.vendedor.contactos && aiCfg.vendedor.contactos[0] && aiCfg.vendedor.contactos[0].telefono) || (aiCfg && aiCfg.vendedor && aiCfg.vendedor.telefono) || '').replace(/\D/g, '');
+            const tel = getTelefonoDerivacion(cfg, aiCfg);
+            let derivado = false;
             if (tel) {
                 try {
                     const jidV = tel.includes('@') ? tel : `${tel}@s.whatsapp.net`;
                     await sock.sendMessage(jidV, { text: `Consulta mayorista sin match FAQ\nNegocio: ${idCliente}\nCliente: ${pushName || (flow.datos && flow.datos.nombre) || '-'}\nTelefono: ${String(jid).split('@')[0]}\nMensaje: ${t}` });
+                    derivado = true;
                 } catch (e) { console.error('[MayoristaFlow] Error derivando consulta:', e.message); }
+            } else {
+                console.error('[MayoristaFlow] Derivacion omitida: no hay telefono configurado');
             }
-            return { handled: true, reply: cfg.mensajeFaqNoMatchDerivacion || 'Te voy a derivar con una persona de nuestro equipo para ayudarte.' };
+            return { handled: true, reply: derivado ? (cfg.mensajeFaqNoMatchDerivacion || 'Te voy a derivar con una persona de nuestro equipo para ayudarte.') : ERROR_DERIVACION };
         }
         const resumen = await buildOrderSummary(t);
         flow.step = 'esperando_confirmacion';
@@ -338,7 +357,7 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
             const negocio = ((await userService.getUserByIdCliente(idCliente).catch(() => null)) || {}).nombreCliente || idCliente;
             const resumen = flow.resumenPedido || flow.pedidoTextoOriginal || t;
             await guardarPedido(stateService, idCliente, jid, flow, resumen);
-            await notifyDerivacion(sock, cfg, aiCfg, {
+            const derivado = await notifyDerivacion(sock, cfg, aiCfg, {
                 negocio,
                 nombre: (flow.datos && flow.datos.nombre) || pushName || '',
                 telefono: String(jid || '').split('@')[0],
@@ -352,7 +371,7 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
             clearMayoristaFlow(stateService, jid);
             stateService.resetUserState(jid);
             stateService.setSilencioAsesor(jid, 6 * 60 * 60);
-            return { handled: true, reply: cfg.mensajeFinal || 'Ya derivamos tu pedido y lo estamos revisando para que este todo bien.' };
+            return { handled: true, reply: derivado ? (cfg.mensajeFinal || 'Ya derivamos tu pedido y lo estamos revisando para que este todo bien.') : ERROR_DERIVACION };
         }
         if (decision === 'change') {
             const resumen = await buildOrderSummary(t);
