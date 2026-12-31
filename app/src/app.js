@@ -1311,8 +1311,9 @@ async function startBot(botConfig, forceStart = false) {
                                 }).catch(() => ({ handled: false }));
                                 if (resMay && resMay.handled) {
                                     if (resMay.reply) {
-                                        await menuController.sendPresenceTyping(sock, jid);
+                                        await mayoristaFlowService.refreshMayoristaTyping(sock, jid);
                                         await sock.sendMessage(jid, { text: resMay.reply }).catch(() => {});
+                                        await mayoristaFlowService.endMayoristaTyping(sock, jid);
                                     }
                                     continue;
                                 }

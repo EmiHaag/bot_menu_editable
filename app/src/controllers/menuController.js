@@ -42,12 +42,12 @@ class MenuController {
      * Simula el comportamiento humano: "Escribiendo..." y esperas estratégicas
      */
     async sendPresenceTyping(sock, jid) {
-        await sock.sendPresenceUpdate('paused', jid);
-        // Espera inicial configurada en .env
-        await this.delay(process.env.TIEMPO_ESPERA_RESPUESTA); 
-        await sock.sendPresenceUpdate('composing', jid);
-        // Simulación de tiempo de escritura configurada en .env
-        await this.delay(process.env.TIEMPO_BOT_ESTA_ESCRIBIENDO); 
+        const espera = Number(process.env.TIEMPO_ESPERA_RESPUESTA) || 1500;
+        const escribiendo = Number(process.env.TIEMPO_BOT_ESTA_ESCRIBIENDO) || 1500;
+        await sock.sendPresenceUpdate('paused', jid).catch(() => {});
+        await this.delay(espera);
+        await sock.sendPresenceUpdate('composing', jid).catch(() => {});
+        await this.delay(escribiendo);
     }
 
     /**
