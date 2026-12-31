@@ -135,7 +135,7 @@ class Dashboard {
             }
         });
 
-        router.post('/api/upload-mayorista-archivo', uploadImage.single('imagen'), async (req, res) => {
+        router.post('/api/upload-mayorista-archivo', uploadImage.array('imagen', 15), async (req, res) => {
             try {
                 const botId = getBotIdFromReq(req);
                 if (!assertBotAccess(req, botId)) {
@@ -144,26 +144,76 @@ class Dashboard {
                 if (botId !== 'cli_854428ee') {
                     return res.status(403).json({ success: false, error: 'No disponible para este cliente' });
                 }
-                const file = req.file;
-                if (!file) return res.status(400).json({ success: false, error: 'No se recibi\u00f3 archivo' });
-                const isPdf = file.mimetype === 'application/pdf' || /\.pdf$/i.test(file.originalname || '');
-                if (!isPdf && !/^image\//i.test(file.mimetype)) {
-                    return res.status(400).json({ success: false, error: 'Solo se permiten fotos y PDF' });
-                }
+                const files = Array.isArray(req.files) ? req.files : [];
+                if (!files.length) return res.status(400).json({ success: false, error: 'No se recibi\u00f3 archivo' });
                 const GoogleDriveService = require('../services/googleDriveService');
                 const imageOptimizerService = require('../services/imageOptimizerService');
+                const botCfg = await botConfigService.getBotConfig(botId);
+                const actuales = Array.isArray(botCfg.mayorista_config && botCfg.mayorista_config.archivos) ? botCfg.mayorista_config.archivos : [];
+                let fotos = actuales.filter(a => a.tipo !== 'pdf').length;
+                let pdfs = actuales.filter(a => a.tipo === 'pdf').length;
                 const folderId = await GoogleDriveService.getOrCreateImagesFolder(botId);
-                const buffer = isPdf ? file.buffer : await imageOptimizerService.optimizarImagen(file.buffer);
-                const ext = isPdf ? 'pdf' : 'jpg';
-                const filename = `mayorista_${Date.now()}_${Math.floor(Math.random() * 10000)}.${ext}`;
-                const subida = await GoogleDriveService.uploadFile(buffer, {
-                    filename,
-                    mimeType: isPdf ? 'application/pdf' : 'image/jpeg',
-                    parentFolderId: folderId
-                });
-                res.json({ success: true, archivo: { url: subida.url, nombre: file.originalname || filename, tipo: isPdf ? 'pdf' : 'foto', mimeType: isPdf ? 'application/pdf' : 'image/jpeg' } });
+                const archivos = [];
+                const errores = [];
+                for (const file of files) {
+                    const isPdf = file.mimetype === 'application/pdf' || /\.pdf$/i.test(file.originalname || '');
+                    if (!isPdf && !/^image\//i.test(file.mimetype)) {
+                        errores.push({ nombre: file.originalname, error: 'Solo se permiten fotos y PDF' });
+                        continue;
+                    }
+                    if (isPdf && pdfs >= 5) { errores.push({ nombre: file.originalname, error: 'M\u00e1ximo 5 PDF' }); continue; }
+                    if (!isPdf && fotos >= 10) { errores.push({ nombre: file.originalname, error: 'M\u00e1ximo 10 fotos' }); continue; }
+                    try {
+                        const buffer = isPdf ? file.buffer : await imageOptimizerService.optimizarImagen(file.buffer);
+                        const ext = isPdf ? 'pdf' : 'jpg';
+                        const filename = `mayorista_${Date.now()}_${Math.floor(Math.random() * 10000)}.${ext}`;
+                        const subida = await GoogleDriveService.uploadFile(buffer, {
+                            filename,
+                            mimeType: isPdf ? 'application/pdf' : 'image/jpeg',
+                            parentFolderId: folderId
+                        });
+                        archivos.push({ url: subida.url, driveFileId: subida.fileId, nombre: file.originalname || filename, tipo: isPdf ? 'pdf' : 'foto', mimeType: isPdf ? 'application/pdf' : 'image/jpeg' });
+                        if (isPdf) pdfs++; else fotos++;
+                    } catch (e) {
+                        errores.push({ nombre: file.originalname, error: e.message });
+                    }
+                }
+                res.json({ success: archivos.length > 0, archivos, errores });
             } catch (error) {
                 console.error('[Dashboard] Error subiendo archivo mayorista:', error.message);
+                res.status(500).json({ success: false, error: error.message });
+            }
+        });
+
+        router.post('/api/borrar-mayorista-archivo', async (req, res) => {
+            try {
+                const botId = getBotIdFromReq(req);
+                if (!assertBotAccess(req, botId)) {
+                    return res.status(403).json({ success: false, error: 'Unauthorized' });
+                }
+                if (botId !== 'cli_854428ee') {
+                    return res.status(403).json({ success: false, error: 'No disponible para este cliente' });
+                }
+                const ident = String(req.body && (req.body.driveFileId || req.body.url) || '');
+                const match = ident.match(/\/d\/([a-zA-Z0-9_-]+)/);
+                const driveFileId = (req.body && req.body.driveFileId) || (match && match[1]) || '';
+                if (!driveFileId) return res.status(400).json({ success: false, error: 'Falta driveFileId' });
+                const GoogleDriveService = require('../services/googleDriveService');
+                const ok = await GoogleDriveService.deleteFile(driveFileId);
+                if (!ok) return res.status(500).json({ success: false, error: 'No se pudo borrar de Drive' });
+                const botCfg = await botConfigService.getBotConfig(botId);
+                const cfg = botCfg.mayorista_config || {};
+                if (Array.isArray(cfg.archivos) && cfg.archivos.length) {
+                    cfg.archivos = cfg.archivos.filter(a => {
+                        const m = String(a.url || '').match(/\/d\/([a-zA-Z0-9_-]+)/);
+                        const id = a.driveFileId || (m && m[1]) || '';
+                        return id !== driveFileId;
+                    });
+                    await botConfigService.saveBotConfig(botId, { ...botCfg, mayorista_config: cfg });
+                }
+                res.json({ success: true });
+            } catch (error) {
+                console.error('[Dashboard] Error borrando archivo mayorista:', error.message);
                 res.status(500).json({ success: false, error: error.message });
             }
         });
@@ -3516,7 +3566,26 @@ ${helpGuideHTML}
                                 del.type = 'button';
                                 del.textContent = 'x';
                                 del.style.cssText = 'position:absolute; top:-8px; right:-8px; background:#dc2626; color:#fff; border:none; border-radius:50%; width:20px; height:20px; cursor:pointer;';
-                                del.onclick = function() { mayoristaArchivos.splice(idx, 1); renderMayoristaArchivos(); };
+                                del.onclick = function() {
+                                    const st = document.getElementById('mayArchivosStatus');
+                                    const id = a.driveFileId || (String(a.url || '').match(/\\/d\\/([a-zA-Z0-9_-]+)/) || [])[1] || '';
+                                    if (st) st.textContent = 'Borrando ' + (a.nombre || 'archivo') + '...';
+                                    const fd = new FormData();
+                                    fd.append('botId', typeof botId !== 'undefined' ? botId : '');
+                                    fd.append('driveFileId', id);
+                                    fd.append('url', a.url || '');
+                                    fetch('/app/api/borrar-mayorista-archivo', { method: 'POST', body: fd })
+                                        .then(function(r) { return r.json(); })
+                                        .then(function(d) {
+                                            if (!d || !d.success) throw new Error(d && d.error ? d.error : 'Error al borrar');
+                                            mayoristaArchivos.splice(idx, 1);
+                                            renderMayoristaArchivos();
+                                            if (st) st.textContent = 'Archivo borrado de Drive.';
+                                        })
+                                        .catch(function(e) {
+                                            if (st) st.textContent = 'Error borrando: ' + (e && e.message ? e.message : e);
+                                        });
+                                };
                                 div.appendChild(del);
                                 box.appendChild(div);
                             });
@@ -3599,32 +3668,23 @@ ${helpGuideHTML}
                             const input = document.getElementById('mayArchivosInput');
                             const st = document.getElementById('mayArchivosStatus');
                             if (!input || !input.files || !input.files.length) return;
-                            let fotos = mayoristaArchivos.filter(function(a) { return a.tipo !== 'pdf'; }).length;
-                            let pdfs = mayoristaArchivos.filter(function(a) { return a.tipo === 'pdf'; }).length;
-                            let errores = 0;
-                            for (const file of Array.from(input.files)) {
-                                const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
-                                if (isPdf && pdfs >= 5) { if (st) st.textContent = 'M\u00e1ximo 5 PDF'; errores++; continue; }
-                                if (!isPdf && fotos >= 10) { if (st) st.textContent = 'M\u00e1ximo 10 fotos'; errores++; continue; }
-                                const fd = new FormData();
-                                fd.append('imagen', file);
-                                fd.append('botId', typeof botId !== 'undefined' ? botId : '');
-                                if (st) st.textContent = 'Subiendo ' + file.name + '...';
-                                try {
-                                    const r = await fetch('/app/api/upload-mayorista-archivo', { method: 'POST', body: fd });
-                                    const d = await r.json();
-                                    if (!d || !d.success || !d.archivo || !d.archivo.url) throw new Error(d && d.error ? d.error : 'Sin URL');
-                                    mayoristaArchivos.push(d.archivo);
-                                    if (isPdf) pdfs++; else fotos++;
-                                    renderMayoristaArchivos();
-                                } catch (e) {
-                                    errores++;
-                                    if (st) st.textContent = 'Error subiendo ' + file.name + ': ' + (e && e.message ? e.message : e);
-                                }
+                            const files = Array.from(input.files);
+                            const fd = new FormData();
+                            fd.append('botId', typeof botId !== 'undefined' ? botId : '');
+                            files.forEach(function(f) { fd.append('imagen', f); });
+                            if (st) st.textContent = 'Subiendo ' + files.length + ' archivo(s)...';
+                            try {
+                                const r = await fetch('/app/api/upload-mayorista-archivo', { method: 'POST', body: fd });
+                                const d = await r.json();
+                                if (!r.ok || !d || !Array.isArray(d.archivos)) throw new Error(d && d.error ? d.error : 'Error al subir');
+                                d.archivos.forEach(function(a) { mayoristaArchivos.push(a); });
+                                renderMayoristaArchivos();
+                                const errores = Array.isArray(d.errores) ? d.errores : [];
+                                if (st) st.textContent = (d.archivos.length ? d.archivos.length + ' archivo(s) cargado(s). No olvides guardar.' : '') + (errores.length ? ' Error: ' + errores.map(function(e) { return (e.nombre || 'archivo') + ': ' + e.error; }).join('; ') : '');
+                            } catch (e) {
+                                if (st) st.textContent = 'Error subiendo: ' + (e && e.message ? e.message : e);
                             }
                             input.value = '';
-                            renderMayoristaArchivos();
-                            if (st) st.textContent = errores ? st.textContent : 'Archivo(s) cargado(s). No olvides guardar.';
                         }
 
                          function renderVendedorContactos(contactos) {
