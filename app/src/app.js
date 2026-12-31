@@ -1203,6 +1203,21 @@ async function startBot(botConfig, forceStart = false) {
                         const audio = content.audioMessage || content.ptvMessage;
                         let textoEntrante = audio ? null : text;
 
+                        if (textoEntrante && mayoristaFlowService.esMensajeAutomatico(textoEntrante)) {
+                            const cfgAuto = await botConfigService.getBotConfig(id).catch(() => ({}));
+                            const telsAuto = mayoristaFlowService.getTelefonosDerivacion(cfgAuto.mayorista_config || {}, cfgAuto.ai_config || {});
+                            const digitos = [jid, msg.key.remoteJid].filter(Boolean).map(c => String(c).split('@')[0].replace(/\D/g, ''));
+                            try {
+                                const lidMap = sock.signalRepository && sock.signalRepository.lidMapping;
+                                const pn = lidMap && lidMap.getPNForLID && await lidMap.getPNForLID(jid);
+                                if (pn) digitos.push(String(pn).split('@')[0].replace(/\D/g, ''));
+                            } catch (e) {}
+                            if (digitos.some(d => d && telsAuto.includes(d))) {
+                                console.log(`${ts()} [${id}] Auto-respuesta de derivacion ignorada`);
+                                continue;
+                            }
+                        }
+
                         if (audio) {
                             const mensajeAudio = 'Enviame mensaje de texto, no tengo permitido escuchar audios';
                             try {

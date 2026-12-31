@@ -291,8 +291,23 @@ async function sendFiles(sock, jid, cfg, menuController) {
 
 const ERROR_DERIVACION = 'hubo un error al intentar derivar esta conversación, aguarda a que veamos este mensaje por favor';
 
+function getTelefonosDerivacion(cfg, aiCfg) {
+    const raw = [
+        cfg && cfg.telefonoDerivacion,
+        aiCfg && aiCfg.vendedor && aiCfg.vendedor.telefono,
+        ...((aiCfg && aiCfg.vendedor && Array.isArray(aiCfg.vendedor.contactos) ? aiCfg.vendedor.contactos : []) || []).map(c => c && c.telefono)
+    ];
+    return [...new Set(raw.map(t => String(t || '').replace(/\D/g, '')).filter(Boolean))];
+}
+
 function getTelefonoDerivacion(cfg, aiCfg) {
-    return String(cfg.telefonoDerivacion || (aiCfg && aiCfg.vendedor && aiCfg.vendedor.contactos && aiCfg.vendedor.contactos[0] && aiCfg.vendedor.contactos[0].telefono) || (aiCfg && aiCfg.vendedor && aiCfg.vendedor.telefono) || '').replace(/\D/g, '');
+    return getTelefonosDerivacion(cfg, aiCfg)[0] || '';
+}
+
+function esMensajeAutomatico(text) {
+    const n = norm(text);
+    if (!n) return false;
+    return /(respuesta automatica|mensaje automatico|auto respuesta|automatic (reply|message)|automated (reply|message)|out of office|fuera de la oficina|fuera de servicio|mensaje de ausencia|estoy ausente|actualmente estoy ausente|estoy de vacaciones|de vacaciones hasta|no puedo responder en este momento|no estoy disponible en este momento|en este momento no puedo responder|volvere pronto|regresare pronto|i am away|i'm away|currently away|back soon|will be back)/.test(n);
 }
 
 async function notifyDerivacion(sock, cfg, aiCfg, payload) {
@@ -555,7 +570,7 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
     }
 }
 
-module.exports = { handleMayoristaMessage, getMayoristaFlow, refreshMayoristaTyping: typing, endMayoristaTyping };
+module.exports = { handleMayoristaMessage, getMayoristaFlow, refreshMayoristaTyping: typing, endMayoristaTyping, getTelefonosDerivacion, esMensajeAutomatico };
 
 
 
