@@ -1181,6 +1181,13 @@ async function startBot(botConfig, forceStart = false) {
                     if (!msg.key.fromMe && msg.message) {
                         const jid = msg.key.remoteJidAlt || msg.key.remoteJid;
                         if (msg.broadcast || jid.endsWith('@broadcast')) continue;
+                        try {
+                            const lm = sock.signalRepository && sock.signalRepository.lidMapping;
+                            const pnResuelto = lm && lm.getPNForLID && await lm.getPNForLID(jid);
+                            stateService.registrarPn(jid, pnResuelto || msg.key.remoteJid || jid);
+                        } catch (e) {
+                            stateService.registrarPn(jid, msg.key.remoteJid || jid);
+                        }
                         // Log para diagnosticar mensajes de stories que llegan desde JID del contacto
                         if (!jid.endsWith('@s.whatsapp.net') && !jid.endsWith('@lid')) {
                             console.log(`${ts()} [${id}] ${icon('exclamationTriangle', 'w-4 h-4 inline text-yellow-400')} MSG inusual:`, JSON.stringify({ jid, remoteJid: msg.key.remoteJid, remoteJidAlt: msg.key.remoteJidAlt, participant: msg.key.participant, category: msg.category, broadcast: msg.broadcast, stubType: msg.messageStubType, hasMessage: !!msg.message, msgKeys: Object.keys(msg.message || {}) }));

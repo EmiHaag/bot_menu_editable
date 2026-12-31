@@ -339,11 +339,24 @@ class StateService {
     // Silencio tras derivar a un asesor/vendedor humano: el bot no responde nada
     // (ni el menú ni la IA) durante ttlSegundos, para dejar la conversación al
     // humano. En producción se usa hasta el final del día; en local, unos minutos.
+    registrarPn(jid, pn) {
+        if (jid && pn) this.cache.set(this._getKey(jid) + ':pn', pn, 3600);
+    }
+
+    _esNumeroPruebaSilencio(jid) {
+        const prueba = '5492494249236';
+        if (String(jid || '').split('@')[0].replace(/\D/g, '') === prueba) return true;
+        const pn = this.cache.get(this._getKey(jid) + ':pn');
+        return !!(pn && String(pn).split('@')[0].replace(/\D/g, '') === prueba);
+    }
+
     setSilencioAsesor(jid, ttlSegundos) {
+        if (this._esNumeroPruebaSilencio(jid)) return;
         this.cache.set(this._getKey(jid) + ':silencio_asesor', true, ttlSegundos);
     }
 
     getSilencioAsesor(jid) {
+        if (this._esNumeroPruebaSilencio(jid)) return false;
         return !!this.cache.get(this._getKey(jid) + ':silencio_asesor');
     }
 
