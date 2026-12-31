@@ -56,8 +56,8 @@ class MenuController {
     }
 
     async sendPresenceTyping(sock, jid, presenceJid) {
-        const espera = Number(process.env.TIEMPO_ESPERA_RESPUESTA) || 1500;
-        const escribiendo = Math.max(1200, Number(process.env.TIEMPO_BOT_ESTA_ESCRIBIENDO) || 1500);
+        const espera = Math.max(4500, Number(process.env.TIEMPO_ESPERA_RESPUESTA) || 4500);
+        const escribiendo = Math.max(4000, Number(process.env.TIEMPO_BOT_ESTA_ESCRIBIENDO) || 4000);
         await this.sendPresenceUpdate(sock, jid, presenceJid, 'paused');
         await this.delay(espera);
         await this.sendPresenceUpdate(sock, jid, presenceJid, 'composing');

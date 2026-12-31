@@ -239,8 +239,8 @@ async function sendPresence(sock, jid, presenceJid, type) {
 }
 
 async function beginMayoristaTyping(sock, jid, presenceJid) {
-    const espera = Number(process.env.TIEMPO_ESPERA_RESPUESTA) || 1500;
-    const escribiendo = Math.max(1200, Number(process.env.TIEMPO_BOT_ESTA_ESCRIBIENDO) || 1500);
+    const espera = Math.max(4500, Number(process.env.TIEMPO_ESPERA_RESPUESTA) || 4500);
+    const escribiendo = Math.max(4000, Number(process.env.TIEMPO_BOT_ESTA_ESCRIBIENDO) || 4000);
     await sendPresence(sock, jid, presenceJid, 'paused');
     await new Promise(r => setTimeout(r, espera));
     await sendPresence(sock, jid, presenceJid, 'composing');
@@ -252,11 +252,11 @@ async function typing(sock, jid) {
     if (session) {
         await session.ready.catch(() => {});
         await sendPresence(sock, session.target, null, 'composing');
-        await new Promise(r => setTimeout(r, 350));
+        await new Promise(r => setTimeout(r, 150));
     } else {
         await beginMayoristaTyping(sock, jid, null);
         await sendPresence(sock, jid, null, 'composing');
-        await new Promise(r => setTimeout(r, 350));
+        await new Promise(r => setTimeout(r, 150));
     }
 }
 
@@ -433,7 +433,6 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
         }
     });
     typingSessions.set(jid, session);
-    try {
 
     if (tn === '0' || tn === 'cancelar' || tn === 'salir') {
         clearMayoristaFlow(stateService, jid);
@@ -565,9 +564,6 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
 
     clearMayoristaFlow(stateService, jid);
     return { handled: false };
-    } finally {
-        await endMayoristaTyping(sock, jid);
-    }
 }
 
 module.exports = { handleMayoristaMessage, getMayoristaFlow, refreshMayoristaTyping: typing, endMayoristaTyping, getTelefonosDerivacion, esMensajeAutomatico };

@@ -1325,13 +1325,16 @@ async function startBot(botConfig, forceStart = false) {
                                     idCliente: id, stateService, aiConfig: botCfgCustom.ai_config, menuController,
                                     presenceJid: msg.key.remoteJid || jid
                                 }).catch(() => ({ handled: false }));
-                                if (resMay && resMay.handled) {
-                                    if (resMay.reply) {
-                                        await mayoristaFlowService.refreshMayoristaTyping(sock, jid);
-                                        await sock.sendMessage(jid, { text: resMay.reply }).catch(() => {});
-                                        await mayoristaFlowService.endMayoristaTyping(sock, jid);
+                                try {
+                                    if (resMay && resMay.handled) {
+                                        if (resMay.reply) {
+                                            await mayoristaFlowService.refreshMayoristaTyping(sock, jid);
+                                            await sock.sendMessage(jid, { text: resMay.reply }).catch(() => {});
+                                        }
+                                        continue;
                                     }
-                                    continue;
+                                } finally {
+                                    await mayoristaFlowService.endMayoristaTyping(sock, jid);
                                 }
                             }
                             // Si hay un archivo/comprobante pendiente y llega texto (no media),
