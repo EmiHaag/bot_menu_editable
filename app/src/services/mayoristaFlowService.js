@@ -1,6 +1,5 @@
 ﻿const OpenAI = require('openai');
 const { getBotConfig } = require('./botConfigService');
-const userService = require('./userService');
 const orderService = require('./orderService');
 
 let client = null;
@@ -247,16 +246,30 @@ async function beginMayoristaTyping(sock, jid, presenceJid) {
     await new Promise(r => setTimeout(r, escribiendo));
 }
 
-async function typing(sock, jid) {
+async function keepTyping(sock, jid) {
     const session = typingSessions.get(jid);
     if (session) {
         await session.ready.catch(() => {});
         await sendPresence(sock, session.target, null, 'composing');
-        await new Promise(r => setTimeout(r, 150));
     } else {
         await beginMayoristaTyping(sock, jid, null);
         await sendPresence(sock, jid, null, 'composing');
-        await new Promise(r => setTimeout(r, 150));
+    }
+    await new Promise(r => setTimeout(r, 150));
+    const actual = typingSessions.get(jid);
+    if (actual) actual.lastSentAt = Date.now();
+}
+
+async function prepareReplyTyping(sock, jid) {
+    const session = typingSessions.get(jid);
+    const enRafaga = !!(session && session.lastSentAt && Date.now() - session.lastSentAt < 1200);
+    await keepTyping(sock, jid);
+    if (enRafaga) {
+        const escribiendo = Math.max(3500, Number(process.env.TIEMPO_BOT_ESTA_ESCRIBIENDO) || 4000);
+        const actual = typingSessions.get(jid);
+        await sendPresence(sock, (actual && actual.target) || jid, null, 'composing');
+        await new Promise(r => setTimeout(r, escribiendo));
+        if (actual) actual.lastSentAt = Date.now();
     }
 }
 
@@ -277,7 +290,7 @@ async function sendFiles(sock, jid, cfg, menuController) {
         if (!a || !a.url) continue;
         const isPdf = (a.mimeType || '').includes('pdf') || /\.pdf(\?|$)/i.test(a.url) || a.tipo === 'pdf';
         try {
-            await typing(sock, jid, menuController);
+            await keepTyping(sock, jid);
             if (isPdf) {
                 await sock.sendMessage(jid, { document: { url: a.url }, mimetype: a.mimeType || 'application/pdf', fileName: a.nombre || 'archivo.pdf' });
             } else {
@@ -317,7 +330,7 @@ async function notifyDerivacion(sock, cfg, aiCfg, payload) {
         return false;
     }
     const jidV = tel.includes('@') ? tel : `${tel}@s.whatsapp.net`;
-    const msg = `Nuevo pedido mayorista confirmado\nNegocio: ${payload.negocio}\nCliente: ${payload.nombre || '-'}\nTelefono: ${payload.telefono || '-'}\nLocalidad: ${payload.localidad || '-'}\nDNI: ${payload.dni || '-'}\nCP: ${payload.codigoPostal || '-'}\nDireccion: ${payload.direccion || '-'}\nVia cargo: ${payload.viaCargo ? 'SI' : 'NO'}\n\nPedido:\n${payload.pedido}`;
+    const msg = `Nuevo pedido mayorista confirmado\nCliente: ${payload.nombre || '-'}\nTelefono: ${payload.telefono || '-'}\nLocalidad: ${payload.localidad || '-'}\nDNI: ${payload.dni || '-'}\nCP: ${payload.codigoPostal || '-'}\nDireccion: ${payload.direccion || '-'}\nVia cargo: ${payload.viaCargo ? 'SI' : 'NO'}\n\nPedido:\n${payload.pedido}`;
     try {
         await sock.sendMessage(jidV, { text: msg });
         return true;
@@ -353,7 +366,7 @@ async function iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, sta
     flow.datos = { localidad: loc.nombre };
     setMayoristaFlow(stateService, jid, flow);
     const msg = fmt(cfg.mensajeLocalidadAtendida || 'Perfecto, llegamos a {localidad}.', { nombreBot, localidad: loc.nombre, diasReparto: loc.diasReparto || '' });
-    if (msg) { await typing(sock, jid, menuController); await sock.sendMessage(jid, { text: msg }).catch(() => {}); }
+    if (msg) { await keepTyping(sock, jid); await sock.sendMessage(jid, { text: msg }).catch(() => {}); }
     await sendFiles(sock, jid, cfg, menuController);
     return { handled: true, reply: fmt(cfg.mensajePedirDatosAtendida || 'Decime tu nombre para continuar.', { nombreBot, localidad: loc.nombre }) };
 }
@@ -469,8 +482,8 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
             setMayoristaFlow(stateService, jid, flow);
             const acepta = cfg.mensajeAceptaViaCargo || 'Perfecto, coordinamos por VIA CARGO (a confirmar).';
             const atendida = fmt(cfg.mensajeLocalidadAtendida || '', { nombreBot, localidad: flow.localidadIntentada || 'tu localidad', diasReparto: '' });
-            if (acepta) { await typing(sock, jid, menuController); await sock.sendMessage(jid, { text: acepta }).catch(() => {}); }
-            if (atendida) { await typing(sock, jid, menuController); await sock.sendMessage(jid, { text: atendida }).catch(() => {}); }
+            if (acepta) { await keepTyping(sock, jid); await sock.sendMessage(jid, { text: acepta }).catch(() => {}); }
+            if (atendida) { await keepTyping(sock, jid); await sock.sendMessage(jid, { text: atendida }).catch(() => {}); }
             await sendFiles(sock, jid, cfg, menuController);
             return { handled: true, reply: cfg.mensajePedirDatosViaCargo || 'Necesito estos datos: nombre, direccion, DNI, codigo postal y localidad.' };
         }
@@ -532,11 +545,9 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
     if (flow.step === 'esperando_confirmacion') {
         const decision = await classifyConfirmation(t, flow.resumenPedido || '');
         if (decision === 'confirm') {
-            const negocio = ((await userService.getUserByIdCliente(idCliente).catch(() => null)) || {}).nombreCliente || idCliente;
             const resumen = flow.resumenPedido || flow.pedidoTextoOriginal || t;
             await guardarPedido(stateService, idCliente, jid, flow, resumen);
             const derivado = await notifyDerivacion(sock, cfg, aiCfg, {
-                negocio,
                 nombre: (flow.datos && flow.datos.nombre) || pushName || '',
                 telefono: String(jid || '').split('@')[0],
                 localidad: (flow.datos && flow.datos.localidad) || flow.localidad || '',
@@ -566,7 +577,7 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
     return { handled: false };
 }
 
-module.exports = { handleMayoristaMessage, getMayoristaFlow, refreshMayoristaTyping: typing, endMayoristaTyping, getTelefonosDerivacion, esMensajeAutomatico };
+module.exports = { handleMayoristaMessage, getMayoristaFlow, refreshMayoristaTyping: prepareReplyTyping, endMayoristaTyping, getTelefonosDerivacion, esMensajeAutomatico };
 
 
 
