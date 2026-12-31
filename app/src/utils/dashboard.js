@@ -2574,6 +2574,7 @@ ${helpGuideHTML}
                         .schedule-section h3 { margin: 0 0 6px 0; color: var(--text-main); }
                         .schedule-section .muted { color: var(--text-muted); font-size: 13px; margin: 0 0 16px 0; line-height: 1.5; }
                         .may-step-badge { display:inline-block; background:#059669; color:#fff; font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; margin-right:8px; letter-spacing:0.3px; }
+                        .may-var { color:#1e3a8a; font-weight:700; }
                         .may-flow-info { background:#d1fae5; border:1px dashed #10b981; border-radius:8px; padding:14px 16px; margin-top:18px; color:#064e3b; font-size:13px; line-height:1.9; }
                         .step-toggle { cursor: pointer; user-select: none; }
                         .step-toggle:hover h3 { color: var(--primary-color); }
@@ -2810,13 +2811,13 @@ ${helpGuideHTML}
                                         <textarea id="mayFrases" rows="4" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                     </label>
                                 </div>
-                                <label><span class="may-step-badge">Paso 4</span> Saludo / presentación inicial (usar {nombreBot})
+                                <label><span class="may-step-badge">Paso 4</span> Saludo / presentación inicial (usar <span class="may-var">{nombreBot}</span>)
                                     <textarea id="maySaludo" rows="3" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
                                 <label><span class="may-step-badge">Paso 5</span> Localidades atendidas (una por línea: Nombre|Días de reparto)
                                     <textarea id="mayLocalidades" rows="5" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label><span class="may-step-badge">Paso 6</span> Mensaje localidad atendida (usar {localidad}, {diasReparto}, {nombreBot})
+                                <label><span class="may-step-badge">Paso 6</span> Mensaje localidad atendida (usar <span class="may-var">{localidad}</span>, <span class="may-var">{diasReparto}</span>, <span class="may-var">{nombreBot}</span>)
                                     <textarea id="mayMsjAtendida" rows="3" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
                                 <label><span class="may-step-badge">Paso 7</span> Pedir nombre (localidad atendida)
@@ -2834,10 +2835,10 @@ ${helpGuideHTML}
                                 <label><span class="may-step-badge">Paso 11</span> Cliente rechaza VIA CARGO
                                     <textarea id="mayRechazaCargo" rows="2" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label><span class="may-step-badge">Paso 12</span> Pedir pedido (usar {nombre_cliente})
+                                <label><span class="may-step-badge">Paso 12</span> Pedir pedido (usar <span class="may-var">{nombre_cliente}</span>)
                                     <textarea id="mayPedirPedido" rows="2" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label><span class="may-step-badge">Paso 13</span> Resumen y confirmación (usar {resumen}, {nombre})
+                                <label><span class="may-step-badge">Paso 13</span> Resumen y confirmación (usar <span class="may-var">{resumen}</span>, <span class="may-var">{nombre}</span>)
                                     <textarea id="mayResumen" rows="4" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
                                 <label><span class="may-step-badge">Paso 14</span> Duda en la confirmación
