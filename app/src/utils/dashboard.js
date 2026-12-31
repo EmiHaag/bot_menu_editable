@@ -2565,6 +2565,8 @@ ${helpGuideHTML}
                         .schedule-section { margin-top: 30px; padding: 20px 24px; border-top: 2px solid var(--border-color); background: var(--bg-box); border-radius: 12px; }
                         .schedule-section h3 { margin: 0 0 6px 0; color: var(--text-main); }
                         .schedule-section .muted { color: var(--text-muted); font-size: 13px; margin: 0 0 16px 0; line-height: 1.5; }
+                        .may-step-badge { display:inline-block; background:#059669; color:#fff; font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; margin-right:8px; letter-spacing:0.3px; }
+                        .may-flow-info { background:#d1fae5; border:1px dashed #10b981; border-radius:8px; padding:14px 16px; margin-top:18px; color:#064e3b; font-size:13px; line-height:1.9; }
                         .step-toggle { cursor: pointer; user-select: none; }
                         .step-toggle:hover h3 { color: var(--primary-color); }
                         .step-toggle .step-toggle-arrow { transition: transform 0.2s; display: inline-flex; }
@@ -2777,76 +2779,76 @@ ${helpGuideHTML}
                     </div>
                     ` : ''}
                     ${(isAdmin || botId === 'cli_854428ee') ? `
-                    <div class="schedule-section" id="mayoristaSection" style="display:none;">
+                    <div class="schedule-section" id="mayoristaSection" style="display:none; background:#ecfdf5; border:2px solid #86efac; border-radius:12px; padding:20px 24px;">
                         <div class="step-toggle" onclick="toggleStep('mayoristaBody', this)" style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px;">
                             <div>
-                                <div style="display:inline-block; background:#b45309; color:#fff; font-size:11px; font-weight:700; letter-spacing:0.5px; padding:4px 10px; border-radius:4px; margin-bottom:8px;">FLUJO MAYORISTA PERSONALIZADO</div>
-                                <h3>${icon('sparkles', 'w-4 h-4 inline')} Configuración del flujo mayorista</h3>
+                                <div style="display:inline-block; background:#059669; color:#fff; font-size:11px; font-weight:700; letter-spacing:0.5px; padding:4px 10px; border-radius:4px; margin-bottom:8px;">FLUJO MAYORISTA PERSONALIZADO</div>
+                                <h3 style="color:#065f46;">${icon('sparkles', 'w-4 h-4 inline')} Configuración del flujo mayorista</h3>
                             </div>
-                            <span class="step-toggle-arrow" style="font-size:14px; color:var(--text-muted); transform:rotate(-90deg);">${icon('chevronDown', 'w-4 h-4 inline')}</span>
+                            <span class="step-toggle-arrow" style="font-size:14px; color:#047857; transform:rotate(-90deg);">${icon('chevronDown', 'w-4 h-4 inline')}</span>
                         </div>
                         <div class="step-body" id="mayoristaBody" style="display:none;">
-                            <p class="muted">Editá todos los textos, localidades, archivos, preguntas frecuentes y datos de derivación del flujo mayorista.</p>
+                            <p class="muted" style="color:#065f46;">Editá todos los textos, localidades, archivos, preguntas frecuentes y datos de derivación del flujo mayorista. Los pasos están numerados en el orden en que el bot los recorre.</p>
                             <div style="display:flex; flex-direction:column; gap:12px; max-width:760px;">
-                                <label>Nombre del bot (para saludos)<input type="text" id="mayNombreBot" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;" /></label>
-                                <label>Modo de disparador
-                                    <select id="mayModoDisparador" onchange="toggleMayFrases()" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;">
+                                <label><span class="may-step-badge">Paso 1</span> Nombre del bot (para saludos)<input type="text" id="mayNombreBot" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;" /></label>
+                                <label><span class="may-step-badge">Paso 2</span> Modo de disparador
+                                    <select id="mayModoDisparador" onchange="toggleMayFrases()" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;">
                                         <option value="frases">Por frases disparadoras</option>
                                         <option value="cualquiera">Cualquier mensaje</option>
                                     </select>
                                 </label>
                                 <div id="mayFrasesWrap">
-                                    <label>Frases disparadoras (una por línea, opcional "+" en el botón)
-                                        <textarea id="mayFrases" rows="4" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                    <label><span class="may-step-badge">Paso 3</span> Frases disparadoras (una por línea, opcional "+" en el botón)
+                                        <textarea id="mayFrases" rows="4" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                     </label>
                                 </div>
-                                <label>Saludo / presentación inicial (usar {nombreBot})
-                                    <textarea id="maySaludo" rows="3" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 4</span> Saludo / presentación inicial (usar {nombreBot})
+                                    <textarea id="maySaludo" rows="3" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label>Localidades atendidas (una por línea: Nombre|Días de reparto)
-                                    <textarea id="mayLocalidades" rows="5" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 5</span> Localidades atendidas (una por línea: Nombre|Días de reparto)
+                                    <textarea id="mayLocalidades" rows="5" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label>Mensaje localidad atendida (usar {localidad}, {diasReparto}, {nombreBot})
-                                    <textarea id="mayMsjAtendida" rows="3" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 6</span> Mensaje localidad atendida (usar {localidad}, {diasReparto}, {nombreBot})
+                                    <textarea id="mayMsjAtendida" rows="3" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label>Pedir nombre (localidad atendida)
-                                    <textarea id="mayPedirNombre" rows="2" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 7</span> Pedir nombre (localidad atendida)
+                                    <textarea id="mayPedirNombre" rows="2" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label>Localidad NO atendida + ofrecer VIA CARGO
-                                    <textarea id="mayNoAtendida" rows="3" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 8</span> Localidad NO atendida + ofrecer VIA CARGO
+                                    <textarea id="mayNoAtendida" rows="3" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label>Cliente acepta VIA CARGO
-                                    <textarea id="mayAceptaCargo" rows="2" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 9</span> Cliente acepta VIA CARGO
+                                    <textarea id="mayAceptaCargo" rows="2" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label>Pedir datos completos (VIA CARGO)
-                                    <textarea id="mayPedirDatos" rows="3" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 10</span> Pedir datos completos (VIA CARGO)
+                                    <textarea id="mayPedirDatos" rows="3" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label>Cliente rechaza VIA CARGO
-                                    <textarea id="mayRechazaCargo" rows="2" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 11</span> Cliente rechaza VIA CARGO
+                                    <textarea id="mayRechazaCargo" rows="2" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label>Pedir pedido
-                                    <textarea id="mayPedirPedido" rows="2" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 12</span> Pedir pedido
+                                    <textarea id="mayPedirPedido" rows="2" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label>Resumen y confirmación (usar {resumen}, {nombre})
-                                    <textarea id="mayResumen" rows="4" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 13</span> Resumen y confirmación (usar {resumen}, {nombre})
+                                    <textarea id="mayResumen" rows="4" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label>Duda en la confirmación
-                                    <textarea id="mayDudaConfirmacion" rows="2" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 14</span> Duda en la confirmación
+                                    <textarea id="mayDudaConfirmacion" rows="2" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label>Mensaje final tras confirmar
-                                    <textarea id="mayMsjFinal" rows="3" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 15</span> Mensaje final tras confirmar
+                                    <textarea id="mayMsjFinal" rows="3" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label>Consulta sin match FAQ (derivación)
-                                    <textarea id="mayFaqNoMatch" rows="2" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 16</span> Consulta sin match FAQ (derivación)
+                                    <textarea id="mayFaqNoMatch" rows="2" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label>Teléfono de derivación (sin @, ej 5491123456789)
-                                    <input type="text" id="mayTelDerivacion" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;" />
+                                <label><span class="may-step-badge">Paso 17</span> Teléfono de derivación (sin @, ej 5491123456789)
+                                    <input type="text" id="mayTelDerivacion" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;" />
                                 </label>
-                                <label>Preguntas frecuentes (una por línea: Pregunta|Respuesta)
-                                    <textarea id="mayFaqs" rows="6" style="width:100%; padding:8px; border:1px solid var(--border-color); border-radius:6px; margin-top:4px;"></textarea>
+                                <label><span class="may-step-badge">Paso 18</span> Preguntas frecuentes (una por línea: Pregunta|Respuesta)
+                                    <textarea id="mayFaqs" rows="6" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
                                 <div>
-                                    <label>Archivos a enviar (máx 10 fotos y 5 PDF)</label>
+                                    <label><span class="may-step-badge">Paso 19</span> Archivos a enviar (máx 10 fotos y 5 PDF)</label>
                                     <div id="mayArchivosList" style="display:flex; flex-wrap:wrap; gap:8px; margin:8px 0;"></div>
                                     <input type="file" id="mayArchivosInput" multiple accept="image/*,application/pdf" onchange="uploadMayoristaArchivos()" />
                                     <span id="mayArchivosStatus" class="muted" style="margin-left:8px;"></span>
@@ -2854,6 +2856,12 @@ ${helpGuideHTML}
                                 <div class="schedule-actions">
                                     <button type="button" class="btn btn-green schedule-save-btn" onclick="saveMayoristaConfig()">Guardar configuración mayorista</button>
                                     <span class="schedule-status" id="mayStatus"></span>
+                                </div>
+                                <div class="may-flow-info">
+                                    <div style="font-weight:700; color:#065f46; margin-bottom:6px; font-size:14px;">➡️ Secuencia informativa del flujo mayorista</div>
+                                    <div>① <b>Disparador / Saludo</b> ➡️ ② <b>Detección de localidad</b> ➡️ ③ <b>¿Atendida?</b> ↳ <b>SI:</b> Pedir nombre y datos ➡️ ④ <b>¿NO?</b> Ofrecer <b>VIA CARGO</b> (✅ acepta → pedir datos completos / ❌ rechaza → derivación)</div>
+                                    <div>⑤ Pedir <b>pedido</b> ➡️ ⑥ <b>Resumen y confirmación</b> (❓ duda → aclarar) ➡️ ⑦ <b>✅ Guardar pedido + enviar archivos</b> ➡️ ⑧ <b>Aviso a derivación + mensaje final</b> ➡️ ⑨ <b>Silencio del asesor 6 h</b></div>
+                                    <div style="margin-top:6px; color:#047857;">⚠️ Si la consulta no coincide con ninguna FAQ ➡️ se deriva al teléfono configurado (Paso 17). Escribí <b>0 / cancelar / salir</b> para reiniciar el flujo.</div>
                                 </div>
                             </div>
                         </div>
