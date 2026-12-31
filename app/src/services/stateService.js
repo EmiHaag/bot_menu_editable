@@ -344,10 +344,11 @@ class StateService {
     }
 
     _esNumeroPruebaSilencio(jid) {
-        const prueba = '5492494249236';
-        if (String(jid || '').split('@')[0].replace(/\D/g, '') === prueba) return true;
+        const prueba = ['5492494249236', '5492284597205', '5492284306013'];
+        const digitos = String(jid || '').split('@')[0].replace(/\D/g, '');
+        if (prueba.includes(digitos)) return true;
         const pn = this.cache.get(this._getKey(jid) + ':pn');
-        return !!(pn && String(pn).split('@')[0].replace(/\D/g, '') === prueba);
+        return !!(pn && prueba.includes(String(pn).split('@')[0].replace(/\D/g, '')));
     }
 
     setSilencioAsesor(jid, ttlSegundos) {
