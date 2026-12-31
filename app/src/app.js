@@ -1206,7 +1206,7 @@ async function startBot(botConfig, forceStart = false) {
                         if (audio) {
                             const mensajeAudio = 'Enviame mensaje de texto, no tengo permitido escuchar audios';
                             try {
-                                await menuController.sendPresenceTyping(sock, jid);
+                                await menuController.sendPresenceTyping(sock, jid, msg.key.remoteJid || jid);
                                 const esPremium = await planService.verificarPlanPremium(id).catch(() => false);
                                 const cfg = await botConfigService.getBotConfig(id).catch(() => ({ audio_config: {} }));
                                 const audioHabilitado = !!(cfg && cfg.audio_config && cfg.audio_config.enabled === true);
@@ -1294,7 +1294,7 @@ async function startBot(botConfig, forceStart = false) {
                                 } else {
                                     // Sin pedido en curso, no quedamos mudos: reconocemos el
                                     // archivo y mostramos el menú.
-                                    await menuController.sendPresenceTyping(sock, jid);
+                                    await menuController.sendPresenceTyping(sock, jid, msg.key.remoteJid || jid);
                                     await sock.sendMessage(jid, { text: '📎 Recibí tu archivo. Si era un comprobante de pago, ya fue enviado.\n\nEscribí *0* para volver al inicio.' }).catch(() => {});
                                     await menuController.handleIncomingMessage(sock, jid, '0');
                                 }
@@ -1307,7 +1307,8 @@ async function startBot(botConfig, forceStart = false) {
                             if (botCfgCustom && typeof botCfgCustom.bot_type === 'string' && botCfgCustom.bot_type.startsWith('custom_')) {
                                 const resMay = await mayoristaFlowService.handleMayoristaMessage({
                                     sock, jid, text: textoEntrante, pushName: msg.pushName,
-                                    idCliente: id, stateService, aiConfig: botCfgCustom.ai_config, menuController
+                                    idCliente: id, stateService, aiConfig: botCfgCustom.ai_config, menuController,
+                                    presenceJid: msg.key.remoteJid || jid
                                 }).catch(() => ({ handled: false }));
                                 if (resMay && resMay.handled) {
                                     if (resMay.reply) {

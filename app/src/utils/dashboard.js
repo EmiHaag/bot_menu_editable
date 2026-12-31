@@ -2816,7 +2816,7 @@ ${helpGuideHTML}
                                 <label><span class="may-step-badge">Paso 5</span> Localidades atendidas (una por línea: Nombre|Días de reparto)
                                     <textarea id="mayLocalidades" rows="5" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label><span class="may-step-badge">Paso 6</span> Mensaje localidad atendida (usar {localidad}, {diasReparto}, {nombreBot}, {nombre_cliente})
+                                <label><span class="may-step-badge">Paso 6</span> Mensaje localidad atendida (usar {localidad}, {diasReparto}, {nombreBot})
                                     <textarea id="mayMsjAtendida" rows="3" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
                                 <label><span class="may-step-badge">Paso 7</span> Pedir nombre (localidad atendida)
@@ -2834,7 +2834,7 @@ ${helpGuideHTML}
                                 <label><span class="may-step-badge">Paso 11</span> Cliente rechaza VIA CARGO
                                     <textarea id="mayRechazaCargo" rows="2" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
-                                <label><span class="may-step-badge">Paso 12</span> Pedir pedido
+                                <label><span class="may-step-badge">Paso 12</span> Pedir pedido (usar {nombre_cliente})
                                     <textarea id="mayPedirPedido" rows="2" style="width:100%; padding:8px; border:1px solid #a7f3d0; border-radius:6px; margin-top:4px;"></textarea>
                                 </label>
                                 <label><span class="may-step-badge">Paso 13</span> Resumen y confirmación (usar {resumen}, {nombre})

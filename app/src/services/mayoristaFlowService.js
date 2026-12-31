@@ -224,34 +224,51 @@ function missingViaCargo(datos) {
 
 const typingSessions = new Map();
 
-async function sendPresence(sock, jid, type) {
+async function sendPresence(sock, jid, presenceJid, type) {
     try {
-        if (typeof sock.sendPresenceUpdate === 'function') await sock.sendPresenceUpdate(type, jid);
+        if (typeof sock.sendPresenceUpdate !== 'function') return;
+        let target = presenceJid || jid;
+        if (target && target.endsWith('@lid') && sock.signalRepository && sock.signalRepository.lidMapping && sock.signalRepository.lidMapping.getPNsForLIDs) {
+            const pairs = await sock.signalRepository.lidMapping.getPNsForLIDs([target]).catch(() => null);
+            const pn = pairs && pairs[0] && pairs[0].pn;
+            if (pn) target = pn;
+        }
+        await sock.sendPresenceUpdate(type, target).catch(() => {});
+        if (target !== jid) await sock.sendPresenceUpdate(type, jid).catch(() => {});
     } catch (e) {}
 }
 
-async function beginMayoristaTyping(sock, jid) {
+async function beginMayoristaTyping(sock, jid, presenceJid) {
     const espera = Number(process.env.TIEMPO_ESPERA_RESPUESTA) || 1500;
-    const escribiendo = Number(process.env.TIEMPO_BOT_ESTA_ESCRIBIENDO) || 1500;
-    await sendPresence(sock, jid, 'paused');
+    const escribiendo = Math.max(1200, Number(process.env.TIEMPO_BOT_ESTA_ESCRIBIENDO) || 1500);
+    await sendPresence(sock, jid, presenceJid, 'paused');
     await new Promise(r => setTimeout(r, espera));
-    await sendPresence(sock, jid, 'composing');
+    await sendPresence(sock, jid, presenceJid, 'composing');
     await new Promise(r => setTimeout(r, escribiendo));
 }
 
 async function typing(sock, jid) {
     const session = typingSessions.get(jid);
-    if (session) await session.ready.catch(() => {});
-    else await beginMayoristaTyping(sock, jid);
-    await sendPresence(sock, jid, 'composing');
-    await new Promise(r => setTimeout(r, 350));
+    if (session) {
+        await session.ready.catch(() => {});
+        await sendPresence(sock, session.target, null, 'composing');
+        await new Promise(r => setTimeout(r, 350));
+    } else {
+        await beginMayoristaTyping(sock, jid, null);
+        await sendPresence(sock, jid, null, 'composing');
+        await new Promise(r => setTimeout(r, 350));
+    }
 }
 
 async function endMayoristaTyping(sock, jid) {
     const session = typingSessions.get(jid);
-    if (session) await session.ready.catch(() => {});
+    if (!session) return;
+    session.ended = true;
+    if (session.timer) clearInterval(session.timer);
     typingSessions.delete(jid);
-    await sendPresence(sock, jid, 'paused');
+    await session.ready.catch(() => {});
+    if (session.timer) clearInterval(session.timer);
+    await sendPresence(sock, session.target, null, 'paused');
 }
 
 async function sendFiles(sock, jid, cfg, menuController) {
@@ -313,14 +330,14 @@ async function guardarPedido(stateService, idCliente, jid, flow, resumen) {
     });
 }
 
-async function iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, stateService, flow, loc, nombreBot, nombreCliente }) {
+async function iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, stateService, flow, loc, nombreBot }) {
     flow.step = 'esperando_nombre_atendida';
     flow.localidad = loc.nombre;
     flow.diasReparto = loc.diasReparto || '';
     flow.viaCargo = false;
     flow.datos = { localidad: loc.nombre };
     setMayoristaFlow(stateService, jid, flow);
-    const msg = fmt(cfg.mensajeLocalidadAtendida || 'Perfecto, llegamos a {localidad}.', { nombreBot, localidad: loc.nombre, diasReparto: loc.diasReparto || '', nombre_cliente: nombreCliente || '', nombre: nombreCliente || '' });
+    const msg = fmt(cfg.mensajeLocalidadAtendida || 'Perfecto, llegamos a {localidad}.', { nombreBot, localidad: loc.nombre, diasReparto: loc.diasReparto || '' });
     if (msg) { await typing(sock, jid, menuController); await sock.sendMessage(jid, { text: msg }).catch(() => {}); }
     await sendFiles(sock, jid, cfg, menuController);
     return { handled: true, reply: fmt(cfg.mensajePedirDatosAtendida || 'Decime tu nombre para continuar.', { nombreBot, localidad: loc.nombre }) };
@@ -337,7 +354,7 @@ async function handleMensajeSinDisparador({ sock, jid, text, pushName, idCliente
     const locDirecta = findLocalidad(t, cfg.localidadesAtendidas || []);
     if (locDirecta) {
         const flow = { step: 'esperando_localidad', startedAt: Date.now() };
-        return await iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, stateService, flow, loc: locDirecta, nombreBot, nombreCliente: pushName });
+        return await iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, stateService, flow, loc: locDirecta, nombreBot });
     }
 
     const intent = await clasificarIntencion(t, cfg);
@@ -356,7 +373,7 @@ async function handleMensajeSinDisparador({ sock, jid, text, pushName, idCliente
         const locConfirmada = findLocalidad(locMencionada, cfg.localidadesAtendidas || []);
         if (locConfirmada) {
             const flow = { step: 'esperando_localidad', startedAt: Date.now() };
-            return await iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, stateService, flow, loc: locConfirmada, nombreBot, nombreCliente: pushName });
+            return await iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, stateService, flow, loc: locConfirmada, nombreBot });
         }
         const flow = { step: 'esperando_decision_via_cargo', localidadIntentada: locMencionada, startedAt: Date.now() };
         setMayoristaFlow(stateService, jid, flow);
@@ -378,7 +395,7 @@ async function handleMensajeSinDisparador({ sock, jid, text, pushName, idCliente
     return { handled: true, reply: `Hola! Soy ${nombreBot}. ¿Te interesa comprar al por mayor? Contame qué estás buscando o de qué localidad sos.` };
 }
 
-async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, stateService, aiConfig, menuController }) {
+async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, stateService, aiConfig, menuController, presenceJid }) {
     const botCfg = await getBotConfig(idCliente);
     const cfg = botCfg.mayorista_config || {};
     const aiCfg = botCfg.ai_config || aiConfig || {};
@@ -391,7 +408,16 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
         return { handled: true, reply: null };
     }
 
-    typingSessions.set(jid, { ready: beginMayoristaTyping(sock, jid) });
+    const target = presenceJid || jid;
+    const session = { target, timer: null, ready: null };
+    session.ready = beginMayoristaTyping(sock, target, null).then(() => {
+        if (typingSessions.get(jid) === session && !session.ended) {
+            session.timer = setInterval(() => {
+                if (typingSessions.get(jid) === session && !session.ended) void sendPresence(sock, target, null, 'composing');
+            }, 2500);
+        }
+    });
+    typingSessions.set(jid, session);
     try {
 
     if (tn === '0' || tn === 'cancelar' || tn === 'salir') {
@@ -413,7 +439,7 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
     if (flow.step === 'esperando_localidad') {
         const loc = findLocalidad(t, cfg.localidadesAtendidas || []);
         if (loc) {
-            return await iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, stateService, flow, loc, nombreBot, nombreCliente: pushName });
+            return await iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, stateService, flow, loc, nombreBot });
         }
         flow.step = 'esperando_decision_via_cargo';
         flow.localidadIntentada = t;
@@ -428,7 +454,7 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
             flow.datos = { localidad: flow.localidadIntentada || '' };
             setMayoristaFlow(stateService, jid, flow);
             const acepta = cfg.mensajeAceptaViaCargo || 'Perfecto, coordinamos por VIA CARGO (a confirmar).';
-            const atendida = fmt(cfg.mensajeLocalidadAtendida || '', { nombreBot, localidad: flow.localidadIntentada || 'tu localidad', diasReparto: '', nombre_cliente: pushName || (flow.datos && flow.datos.nombre) || '', nombre: pushName || (flow.datos && flow.datos.nombre) || '' });
+            const atendida = fmt(cfg.mensajeLocalidadAtendida || '', { nombreBot, localidad: flow.localidadIntentada || 'tu localidad', diasReparto: '' });
             if (acepta) { await typing(sock, jid, menuController); await sock.sendMessage(jid, { text: acepta }).catch(() => {}); }
             if (atendida) { await typing(sock, jid, menuController); await sock.sendMessage(jid, { text: atendida }).catch(() => {}); }
             await sendFiles(sock, jid, cfg, menuController);
@@ -445,7 +471,7 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
         flow.datos = { ...(flow.datos || {}), nombre: t, localidad: flow.localidad || (flow.datos || {}).localidad || '' };
         flow.step = 'tomando_pedido';
         setMayoristaFlow(stateService, jid, flow);
-        return { handled: true, reply: cfg.mensajePedirPedido || 'Escribime tu pedido en un mensaje.' };
+        return { handled: true, reply: fmt(cfg.mensajePedirPedido || 'Escribime tu pedido en un mensaje.', { nombre_cliente: (flow.datos && flow.datos.nombre) || '', nombre: (flow.datos && flow.datos.nombre) || '' }) };
     }
 
     if (flow.step === 'esperando_datos_via_cargo') {
@@ -460,7 +486,7 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
         flow.datos = datos;
         flow.step = 'tomando_pedido';
         setMayoristaFlow(stateService, jid, flow);
-        return { handled: true, reply: cfg.mensajePedirPedido || 'Gracias. Escribime tu pedido en un mensaje.' };
+        return { handled: true, reply: fmt(cfg.mensajePedirPedido || 'Gracias. Escribime tu pedido en un mensaje.', { nombre_cliente: (flow.datos && flow.datos.nombre) || '', nombre: (flow.datos && flow.datos.nombre) || '' }) };
     }
 
     if (flow.step === 'tomando_pedido') {

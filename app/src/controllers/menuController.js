@@ -41,12 +41,26 @@ class MenuController {
     /**
      * Simula el comportamiento humano: "Escribiendo..." y esperas estratégicas
      */
-    async sendPresenceTyping(sock, jid) {
+    async sendPresenceUpdate(sock, jid, presenceJid, type) {
+        try {
+            if (typeof sock.sendPresenceUpdate !== 'function') return;
+            let target = presenceJid || jid;
+            if (target && target.endsWith('@lid') && sock.signalRepository && sock.signalRepository.lidMapping && sock.signalRepository.lidMapping.getPNsForLIDs) {
+                const pairs = await sock.signalRepository.lidMapping.getPNsForLIDs([target]).catch(() => null);
+                const pn = pairs && pairs[0] && pairs[0].pn;
+                if (pn) target = pn;
+            }
+            await sock.sendPresenceUpdate(type, target).catch(() => {});
+            if (target !== jid) await sock.sendPresenceUpdate(type, jid).catch(() => {});
+        } catch (e) {}
+    }
+
+    async sendPresenceTyping(sock, jid, presenceJid) {
         const espera = Number(process.env.TIEMPO_ESPERA_RESPUESTA) || 1500;
-        const escribiendo = Number(process.env.TIEMPO_BOT_ESTA_ESCRIBIENDO) || 1500;
-        await sock.sendPresenceUpdate('paused', jid).catch(() => {});
+        const escribiendo = Math.max(1200, Number(process.env.TIEMPO_BOT_ESTA_ESCRIBIENDO) || 1500);
+        await this.sendPresenceUpdate(sock, jid, presenceJid, 'paused');
         await this.delay(espera);
-        await sock.sendPresenceUpdate('composing', jid).catch(() => {});
+        await this.sendPresenceUpdate(sock, jid, presenceJid, 'composing');
         await this.delay(escribiendo);
     }
 
