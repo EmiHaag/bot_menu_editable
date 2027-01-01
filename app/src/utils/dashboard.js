@@ -163,6 +163,7 @@ class Dashboard {
                 if (!files.length) return res.status(400).json({ success: false, error: 'No se recibi\u00f3 archivo' });
                 const GoogleDriveService = require('../services/googleDriveService');
                 const imageOptimizerService = require('../services/imageOptimizerService');
+                const pdfCatalogService = require('../services/pdfCatalogService');
                 const botCfg = await botConfigService.getBotConfig(botId);
                 const actuales = Array.isArray(botCfg.mayorista_config && botCfg.mayorista_config.archivos) ? botCfg.mayorista_config.archivos : [];
                 let fotos = actuales.filter(a => a.tipo !== 'pdf').length;
@@ -187,21 +188,29 @@ class Dashboard {
                             mimeType: isPdf ? 'application/pdf' : 'image/jpeg',
                             parentFolderId: folderId
                         });
-                        archivos.push({ url: subida.url, driveFileId: subida.fileId, nombre: file.originalname || filename, tipo: isPdf ? 'pdf' : 'foto', mimeType: isPdf ? 'application/pdf' : 'image/jpeg' });
+                        let item = { url: subida.url, driveFileId: subida.fileId, nombre: file.originalname || filename, tipo: isPdf ? 'pdf' : 'foto', mimeType: isPdf ? 'application/pdf' : 'image/jpeg' };
+                        if (isPdf) {
+                            const extraccion = await pdfCatalogService.extraerTextoPdf(buffer);
+                            item = pdfCatalogService.aplicarExtraccion(item, extraccion);
+                        }
+                        archivos.push(item);
                         if (isPdf) pdfs++; else fotos++;
                     } catch (e) {
                         errores.push({ nombre: file.originalname, error: e.message });
                     }
                 }
+                let catalogo = null;
                 if (archivos.length > 0) {
                     const cfgActual = botCfg.mayorista_config || {};
+                    const todos = [...actuales, ...archivos];
+                    catalogo = await pdfCatalogService.sincronizarCatalogo(botId, todos);
                     const guardados = await botConfigService.saveBotConfig(botId, {
                         ...botCfg,
-                        mayorista_config: { ...cfgActual, archivos: [...actuales, ...archivos] }
+                        mayorista_config: { ...cfgActual, ...(catalogo || {}), archivos: todos }
                     });
                     if (!guardados) console.error('[Dashboard] No se pudo persistir archivos mayoristas en bot_config');
                 }
-                res.json({ success: archivos.length > 0, archivos, errores });
+                res.json({ success: archivos.length > 0, archivos: pdfCatalogService.sanitizarArchivosParaDashboard(archivos), catalogoSheetUrl: catalogo && catalogo.catalogoSheetUrl, errores });
             } catch (error) {
                 console.error('[Dashboard] Error subiendo archivo mayorista:', error.message);
                 res.status(500).json({ success: false, error: error.message });
@@ -222,21 +231,81 @@ class Dashboard {
                 const driveFileId = (req.body && req.body.driveFileId) || (match && match[1]) || '';
                 if (!driveFileId) return res.status(400).json({ success: false, error: 'Falta driveFileId' });
                 const GoogleDriveService = require('../services/googleDriveService');
+                const pdfCatalogService = require('../services/pdfCatalogService');
                 const ok = await GoogleDriveService.deleteFile(driveFileId);
                 if (!ok) return res.status(500).json({ success: false, error: 'No se pudo borrar de Drive' });
                 const botCfg = await botConfigService.getBotConfig(botId);
                 const cfg = botCfg.mayorista_config || {};
+                let catalogo = null;
                 if (Array.isArray(cfg.archivos) && cfg.archivos.length) {
                     cfg.archivos = cfg.archivos.filter(a => {
                         const m = String(a.url || '').match(/\/d\/([a-zA-Z0-9_-]+)/);
                         const id = a.driveFileId || (m && m[1]) || '';
                         return id !== driveFileId;
                     });
-                    await botConfigService.saveBotConfig(botId, { ...botCfg, mayorista_config: cfg });
+                    catalogo = await pdfCatalogService.sincronizarCatalogo(botId, cfg.archivos);
+                    await botConfigService.saveBotConfig(botId, { ...botCfg, mayorista_config: { ...cfg, ...(catalogo || {}) } });
                 }
-                res.json({ success: true });
+                res.json({ success: true, catalogoSheetUrl: catalogo && catalogo.catalogoSheetUrl });
             } catch (error) {
                 console.error('[Dashboard] Error borrando archivo mayorista:', error.message);
+                res.status(500).json({ success: false, error: error.message });
+            }
+        });
+
+        router.get('/api/mayorista-pdf-texto', async (req, res) => {
+            try {
+                const botId = getBotIdFromReq(req);
+                if (!assertBotAccess(req, botId)) return res.status(403).json({ error: 'Unauthorized' });
+                if (botId !== 'cli_854428ee') return res.status(403).json({ error: 'No disponible para este cliente' });
+                const driveFileId = String(req.query.driveFileId || '');
+                const pdfCatalogService = require('../services/pdfCatalogService');
+                const botCfg = await botConfigService.getBotConfig(botId);
+                const archivos = (botCfg.mayorista_config && botCfg.mayorista_config.archivos) || [];
+                const item = archivos.find(a => a && a.driveFileId === driveFileId);
+                if (!item || item.tipo !== 'pdf') return res.status(404).json({ error: 'PDF no encontrado' });
+                res.json({
+                    nombre: item.nombre || 'PDF',
+                    estadoExtraccion: item.estadoExtraccion || 'sin_texto',
+                    caracteres: item.caracteres || 0,
+                    extraidoAt: item.extraidoAt || null,
+                    errorExtraccion: item.errorExtraccion || null,
+                    texto: String(item.textoExtraido || '').slice(0, pdfCatalogService.PREVIEW_CARACTERES),
+                    truncado: String(item.textoExtraido || '').length > pdfCatalogService.PREVIEW_CARACTERES
+                });
+            } catch (error) {
+                console.error('[Dashboard] Error leyendo texto de PDF mayorista:', error.message);
+                res.status(500).json({ error: error.message });
+            }
+        });
+
+        router.post('/api/reprocesar-mayorista-pdf', async (req, res) => {
+            try {
+                const botId = getBotIdFromReq(req);
+                if (!assertBotAccess(req, botId)) return res.status(403).json({ success: false, error: 'Unauthorized' });
+                if (botId !== 'cli_854428ee') return res.status(403).json({ success: false, error: 'No disponible para este cliente' });
+                const driveFileId = String(req.body && req.body.driveFileId || '');
+                if (!driveFileId) return res.status(400).json({ success: false, error: 'Falta driveFileId' });
+                const pdfCatalogService = require('../services/pdfCatalogService');
+                const botCfg = await botConfigService.getBotConfig(botId);
+                const cfg = botCfg.mayorista_config || {};
+                const archivos = Array.isArray(cfg.archivos) ? cfg.archivos : [];
+                const idx = archivos.findIndex(a => a && a.driveFileId === driveFileId && a.tipo === 'pdf');
+                if (idx === -1) return res.status(404).json({ success: false, error: 'PDF no encontrado' });
+                const extraccion = await pdfCatalogService.reprocesarPdfDesdeDrive(driveFileId);
+                archivos[idx] = pdfCatalogService.aplicarExtraccion(archivos[idx], extraccion);
+                const catalogo = await pdfCatalogService.sincronizarCatalogo(botId, archivos);
+                await botConfigService.saveBotConfig(botId, {
+                    ...botCfg,
+                    mayorista_config: { ...cfg, ...(catalogo || {}), archivos }
+                });
+                res.json({
+                    success: true,
+                    archivo: pdfCatalogService.sanitizarArchivosParaDashboard([archivos[idx]])[0],
+                    catalogoSheetUrl: catalogo && catalogo.catalogoSheetUrl
+                });
+            } catch (error) {
+                console.error('[Dashboard] Error reprocesando PDF mayorista:', error.message);
                 res.status(500).json({ success: false, error: error.message });
             }
         });
@@ -1172,7 +1241,9 @@ class Dashboard {
                     return res.status(403).json({ error: 'Unauthorized' });
                 }
                 const cfg = await botConfigService.getBotConfig(botId);
+                const pdfCatalogService = require('../services/pdfCatalogService');
                 const user = await userService.getUserByIdCliente(botId).catch(() => null);
+                const may = cfg.mayorista_config || {};
                 res.json({
                     botId,
                     bot_type: cfg.bot_type,
@@ -1181,7 +1252,7 @@ class Dashboard {
                     menu_config: cfg.menu_config || {},
                     audio_config: cfg.audio_config || {},
                     chat_config: cfg.chat_config || {},
-                    mayorista_config: cfg.mayorista_config || {},
+                    mayorista_config: { ...may, archivos: pdfCatalogService.sanitizarArchivosParaDashboard(may.archivos) },
                     plan: user ? user.plan : 'estandar'
                 });
             } catch (error) {
@@ -1250,8 +1321,13 @@ class Dashboard {
                     const incoming = { ...mayorista_config };
                     delete incoming.archivos;
                     if (Array.isArray(mayorista_config.archivos)) {
+                        const basePorId = new Map((Array.isArray(base.archivos) ? base.archivos : [])
+                            .filter(a => a && a.driveFileId).map(a => [a.driveFileId, a]));
                         const fotos = mayorista_config.archivos.filter(a => a && a.tipo !== 'pdf').slice(0, 10);
-                        const pdfs = mayorista_config.archivos.filter(a => a && a.tipo === 'pdf').slice(0, 5);
+                        const pdfs = mayorista_config.archivos.filter(a => a && a.tipo === 'pdf').slice(0, 5).map(a => {
+                            const previo = a && a.driveFileId ? basePorId.get(a.driveFileId) : null;
+                            return previo && previo.textoExtraido ? { ...a, textoExtraido: previo.textoExtraido } : a;
+                        });
                         incoming.archivos = [...fotos, ...pdfs];
                     } else if (Object.prototype.hasOwnProperty.call(mayorista_config, 'archivos')) {
                         incoming.archivos = base.archivos || [];
@@ -2862,6 +2938,19 @@ ${helpGuideHTML}
                                     <div id="mayArchivosList" style="display:flex; flex-wrap:wrap; gap:8px; margin:8px 0;"></div>
                                     <input type="file" id="mayArchivosInput" multiple accept="image/*,application/pdf" onchange="uploadMayoristaArchivos()" />
                                     <span id="mayArchivosStatus" class="muted" style="margin-left:8px;"></span>
+                                    <div class="muted" style="font-size:12px; line-height:1.45; margin-top:6px;">
+                                        Al subir un PDF, el bot extrae su texto automáticamente para responder consultas de productos y precios. Si reemplazás o actualizás un archivo, se actualiza el texto que usa el bot. Las fotos no se escanean.
+                                    </div>
+                                    <div id="mayCatalogoWrap" style="margin-top:6px; display:none;">
+                                        <a id="mayCatalogoLink" href="#" target="_blank" rel="noopener" style="font-size:12px; font-weight:600; color:#1e3a8a;">Abrir catálogo extraído en Drive</a>
+                                    </div>
+                                    <div id="mayArchivoTextoPanel" style="display:none; margin-top:8px; border:1px solid var(--border-color); border-radius:6px; padding:10px; background:#f9fafb;">
+                                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                                            <strong id="mayArchivoTextoTitulo" style="font-size:12px;"></strong>
+                                            <button type="button" class="btn btn-sm" onclick="document.getElementById('mayArchivoTextoPanel').style.display='none';">Cerrar</button>
+                                        </div>
+                                        <pre id="mayArchivoTextoContenido" style="white-space:pre-wrap; word-break:break-word; max-height:260px; overflow:auto; font-size:12px; margin:0;"></pre>
+                                    </div>
                                 </div>
                                 <div class="schedule-actions">
                                     <button type="button" class="btn btn-green schedule-save-btn" onclick="saveMayoristaConfig()">Guardar configuración mayorista</button>
@@ -3565,6 +3654,14 @@ ${helpGuideHTML}
                         }
 
                         let mayoristaArchivos = [];
+                        let mayoristaCatalogoSheetUrl = '';
+                        function actualizarCatalogoLink(url) {
+                            mayoristaCatalogoSheetUrl = url || '';
+                            const wrap = document.getElementById('mayCatalogoWrap');
+                            const link = document.getElementById('mayCatalogoLink');
+                            if (wrap) wrap.style.display = mayoristaCatalogoSheetUrl ? 'block' : 'none';
+                            if (link) link.href = mayoristaCatalogoSheetUrl || '#';
+                        }
 
                         function setMayVal(id, val) {
                             const el = document.getElementById(id);
@@ -3578,22 +3675,95 @@ ${helpGuideHTML}
                             const w = document.getElementById('mayFrasesWrap');
                             if (w) w.style.display = getMayVal('mayModoDisparador') === 'cualquiera' ? 'none' : 'block';
                         }
+                        function getMayDriveId(a) {
+                            return (a && a.driveFileId) || (String((a && a.url) || '').match(/\\/d\\/([a-zA-Z0-9_-]+)/) || [])[1] || '';
+                        }
+                        async function verTextoPdfMayorista(driveFileId, nombre) {
+                            const panel = document.getElementById('mayArchivoTextoPanel');
+                            const titulo = document.getElementById('mayArchivoTextoTitulo');
+                            const contenido = document.getElementById('mayArchivoTextoContenido');
+                            const st = document.getElementById('mayArchivosStatus');
+                            if (panel) panel.style.display = 'block';
+                            if (titulo) titulo.textContent = 'Texto extraído: ' + (nombre || 'PDF');
+                            if (contenido) contenido.textContent = 'Cargando...';
+                            try {
+                                const r = await fetch('/app/api/mayorista-pdf-texto?driveFileId=' + encodeURIComponent(driveFileId));
+                                const d = await r.json();
+                                if (!r.ok || !d) throw new Error(d && d.error ? d.error : 'Error al leer texto');
+                                let salida = '';
+                                if (d.estadoExtraccion === 'ok') {
+                                    salida = d.texto || '(sin texto)';
+                                } else if (d.estadoExtraccion === 'error') {
+                                    salida = 'No se pudo extraer texto: ' + (d.errorExtraccion || 'error desconocido');
+                                } else {
+                                    salida = 'Sin texto extraído. Si este PDF es un archivo digital, probá reprocesarlo o volver a subirlo.';
+                                }
+                                if (d.truncado) salida += '\\n\\n... (texto recortado en la vista)';
+                                if (contenido) contenido.textContent = salida;
+                            } catch (e) {
+                                if (contenido) contenido.textContent = 'Error: ' + (e && e.message ? e.message : e);
+                            }
+                            if (st && st.textContent === 'Cargando...') st.textContent = '';
+                        }
+                        async function reprocesarPdfMayorista(driveFileId) {
+                            const st = document.getElementById('mayArchivosStatus');
+                            if (st) st.textContent = 'Reprocesando PDF...';
+                            try {
+                                const r = await fetch('/app/api/reprocesar-mayorista-pdf', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ botId: typeof botId !== 'undefined' ? botId : '', driveFileId: driveFileId })
+                                });
+                                const d = await r.json();
+                                if (!r.ok || !d || !d.success) throw new Error(d && d.error ? d.error : 'Error al reprocesar');
+                                const idx = mayoristaArchivos.findIndex(function(x) { return getMayDriveId(x) === driveFileId; });
+                                if (idx !== -1 && d.archivo) mayoristaArchivos[idx] = d.archivo;
+                                actualizarCatalogoLink(d.catalogoSheetUrl);
+                                renderMayoristaArchivos();
+                                if (st) st.textContent = 'Texto del PDF actualizado.';
+                            } catch (e) {
+                                if (st) st.textContent = 'Error reprocesando: ' + (e && e.message ? e.message : e);
+                            }
+                        }
                         function renderMayoristaArchivos() {
                             const box = document.getElementById('mayArchivosList');
                             if (!box) return;
                             box.innerHTML = '';
                             mayoristaArchivos.forEach(function(a, idx) {
                                 const div = document.createElement('div');
-                                div.style.cssText = 'position:relative; border:1px solid var(--border-color); border-radius:8px; padding:4px; max-width:140px; text-align:center;';
-                                const src = a.tipo === 'pdf' ? '' : a.url;
+                                const esPdf = a.tipo === 'pdf';
+                                div.style.cssText = 'position:relative; border:1px solid var(--border-color); border-radius:8px; padding:6px; width:' + (esPdf ? '180px' : '140px') + '; text-align:center;';
+                                const src = esPdf ? '' : a.url;
                                 if (src) {
                                     const img = document.createElement('img');
                                     img.src = src;
                                     img.style.cssText = 'max-width:120px; max-height:90px; display:block; margin:0 auto;';
                                     div.appendChild(img);
                                 } else {
-                                    div.textContent = 'PDF: ' + (a.nombre || 'archivo');
-                                    div.style.fontSize = '11px';
+                                    const titulo = document.createElement('div');
+                                    titulo.textContent = 'PDF: ' + (a.nombre || 'archivo');
+                                    titulo.style.cssText = 'font-size:11px; font-weight:600; word-break:break-word; margin-bottom:4px;';
+                                    div.appendChild(titulo);
+                                    const estado = document.createElement('div');
+                                    const estadoTxt = a.estadoExtraccion === 'ok'
+                                        ? 'Texto leído (' + (a.caracteres || 0) + ' caracteres)'
+                                        : (a.estadoExtraccion === 'error' ? 'Error al extraer' : 'Sin texto extraído');
+                                    estado.textContent = estadoTxt;
+                                    estado.style.cssText = 'font-size:11px; margin-bottom:6px; color:' + (a.estadoExtraccion === 'ok' ? '#047857' : '#b45309') + ';';
+                                    div.appendChild(estado);
+                                    const id = getMayDriveId(a);
+                                    const ver = document.createElement('button');
+                                    ver.type = 'button';
+                                    ver.textContent = 'Ver extraído';
+                                    ver.style.cssText = 'font-size:11px; padding:3px 6px; margin:2px; cursor:pointer; border:1px solid #a7f3d0; background:#ecfdf5; border-radius:4px;';
+                                    ver.onclick = function() { verTextoPdfMayorista(id, a.nombre); };
+                                    div.appendChild(ver);
+                                    const repro = document.createElement('button');
+                                    repro.type = 'button';
+                                    repro.textContent = 'Reprocesar';
+                                    repro.style.cssText = 'font-size:11px; padding:3px 6px; margin:2px; cursor:pointer; border:1px solid #bfdbfe; background:#eff6ff; border-radius:4px;';
+                                    repro.onclick = function() { reprocesarPdfMayorista(id); };
+                                    div.appendChild(repro);
                                 }
                                 const del = document.createElement('button');
                                 del.type = 'button';
@@ -3601,7 +3771,7 @@ ${helpGuideHTML}
                                 del.style.cssText = 'position:absolute; top:-8px; right:-8px; background:#dc2626; color:#fff; border:none; border-radius:50%; width:20px; height:20px; cursor:pointer;';
                                 del.onclick = function() {
                                     const st = document.getElementById('mayArchivosStatus');
-                                    const id = a.driveFileId || (String(a.url || '').match(/\\/d\\/([a-zA-Z0-9_-]+)/) || [])[1] || '';
+                                    const id = getMayDriveId(a);
                                     if (st) st.textContent = 'Borrando ' + (a.nombre || 'archivo') + '...';
                                     fetch('/app/api/borrar-mayorista-archivo', {
                                         method: 'POST',
@@ -3612,6 +3782,7 @@ ${helpGuideHTML}
                                         .then(function(d) {
                                             if (!d || !d.success) throw new Error(d && d.error ? d.error : 'Error al borrar');
                                             mayoristaArchivos.splice(idx, 1);
+                                            actualizarCatalogoLink(d.catalogoSheetUrl);
                                             renderMayoristaArchivos();
                                             if (st) st.textContent = 'Archivo borrado de Drive.';
                                         })
@@ -3648,6 +3819,7 @@ ${helpGuideHTML}
                                 return (f.pregunta || '') + '|' + (f.respuesta || '');
                             }).join('\\n'));
                             mayoristaArchivos = Array.isArray(d.archivos) ? d.archivos.slice() : [];
+                            actualizarCatalogoLink(d.catalogoSheetUrl);
                             renderMayoristaArchivos();
                             toggleMayFrases();
                         }
@@ -3718,6 +3890,7 @@ ${helpGuideHTML}
                                 try { d = JSON.parse(raw); } catch (_) { d = { error: 'Error del servidor (' + r.status + '): ' + raw.slice(0, 200) }; }
                                 if (!r.ok || !d || !Array.isArray(d.archivos)) throw new Error(d && d.error ? d.error : 'Error al subir (' + r.status + ')');
                                 d.archivos.forEach(function(a) { mayoristaArchivos.push(a); });
+                                if (d.catalogoSheetUrl) actualizarCatalogoLink(d.catalogoSheetUrl);
                                 renderMayoristaArchivos();
                                 const errores = Array.isArray(d.errores) ? d.errores : [];
                                 if (st) st.textContent = (d.archivos.length ? d.archivos.length + ' archivo(s) cargado(s).' : '') + (errores.length ? ' Error: ' + errores.map(function(e) { return (e.nombre || 'archivo') + ': ' + e.error; }).join('; ') : '');

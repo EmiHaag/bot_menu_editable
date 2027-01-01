@@ -1,6 +1,7 @@
 ﻿const OpenAI = require('openai');
 const { getBotConfig } = require('./botConfigService');
 const orderService = require('./orderService');
+const pdfCatalogService = require('./pdfCatalogService');
 
 let client = null;
 function getClient() {
@@ -396,6 +397,9 @@ async function handleMensajeSinDisparador({ sock, jid, text, pushName, idCliente
         if (faqPorIa) return { handled: true, reply: faqPorIa };
     }
 
+    const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, aiCfg, nombreBot });
+    if (respuestaCatalogo) return { handled: true, reply: respuestaCatalogo };
+
     const locMencionada = intent.localidad || intent.localidadMencionada || extractLocalidadMencionada(t);
     if (locMencionada) {
         const locConfirmada = findLocalidad(locMencionada, cfg.localidadesAtendidas || []);
@@ -520,6 +524,8 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
         if (!looksLikeOrder(t)) {
             const faq = findFaqAnswer(t, cfg.faqs || []);
             if (faq) return { handled: true, reply: faq };
+            const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, aiCfg, nombreBot });
+            if (respuestaCatalogo) return { handled: true, reply: respuestaCatalogo };
             const tel = getTelefonoDerivacion(cfg, aiCfg);
             let derivado = false;
             if (tel) {
