@@ -149,7 +149,7 @@ function esMensajeNoCatalogo(text, cfg) {
     return false;
 }
 
-async function responderDesdeCatalogo({ text, cfg, nombreBot }) {
+async function responderDesdeCatalogo({ text, cfg, nombreBot, contextoPrevio }) {
     if (cfg && cfg.catalogoRespuestaHabilitada === false) return null;
     if (esMensajeNoCatalogo(text, cfg)) return null;
     const contexto = armarContextoCatalogo(cfg);
@@ -159,7 +159,10 @@ async function responderDesdeCatalogo({ text, cfg, nombreBot }) {
 
     const faqs = Array.isArray(cfg && cfg.faqs) ? cfg.faqs : [];
     const faqTexto = faqs.map(f => `- ${f && f.pregunta || ''}: ${f && f.respuesta || ''}`).join('\n');
-    const system = `Sos el asistente de ventas mayoristas${nombreBot ? ' de ' + nombreBot : ''}. Respondé en español, de forma breve y cercana (máximo 6 líneas), usando EXCLUSIVAMENTE la informacion del CATALOGO y las PREGUNTAS FRECUENTES que te pasan. No inventes ni infieras precios, productos ni stock. Si el dato no aparece explicitamente, respondé exactamente: "No tengo ese dato en el catalogo, ¿quieres que te derive con una persona de nuestro equipo?"`;
+    const historial = Array.isArray(contextoPrevio) && contextoPrevio.length
+        ? contextoPrevio.slice(-3).map(t => `Cliente: ${t && t.pregunta || ''}\nBot: ${t && t.respuesta || ''}`).join('\n\n')
+        : '';
+    const system = `Sos el asistente de ventas mayoristas${nombreBot ? ' de ' + nombreBot : ''}. Respondé en español, de forma breve y cercana (máximo 6 líneas), usando EXCLUSIVAMENTE la informacion del CATALOGO y las PREGUNTAS FRECUENTES que te pasan. No inventes ni infieras precios, productos ni stock. Si la pregunta actual es un seguimiento (por ejemplo "cuanto sale?", "y eso?", "cuanto pesa?", "tenes stock?"), interpretala usando la CONVERSACION RECIENTE para identificar el producto. Si el dato no aparece explicitamente, respondé exactamente: "No tengo ese dato en el catalogo, ¿quieres que te derive con una persona de nuestro equipo?"`;
 
     try {
         const completion = await api.chat.completions.create({
@@ -168,7 +171,7 @@ async function responderDesdeCatalogo({ text, cfg, nombreBot }) {
             max_tokens: 320,
             messages: [
                 { role: 'system', content: system },
-                { role: 'user', content: `CATALOGO:\n${contexto}\n\nPREGUNTAS FRECUENTES:\n${faqTexto}\n\nPREGUNTA DEL CLIENTE: ${text}` }
+                { role: 'user', content: `CATALOGO:\n${contexto}\n\nPREGUNTAS FRECUENTES:\n${faqTexto}${historial ? `\n\nCONVERSACION RECIENTE:\n${historial}` : ''}\n\nPREGUNTA DEL CLIENTE: ${text}` }
             ]
         }, { timeout: 20000 });
         const reply = completion.choices && completion.choices[0] && completion.choices[0].message && completion.choices[0].message.content;

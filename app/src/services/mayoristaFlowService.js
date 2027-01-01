@@ -380,8 +380,12 @@ async function handleMensajeSinDisparador({ sock, jid, text, pushName, idCliente
     const faqMatch = findFaqAnswer(t, cfg.faqs || []);
     if (faqMatch) return { handled: true, reply: faqMatch };
 
-    const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, nombreBot });
-    if (respuestaCatalogo) return { handled: true, reply: respuestaCatalogo };
+    const contextoPrevio = stateService.getCatalogoContexto(jid);
+    const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, nombreBot, contextoPrevio });
+    if (respuestaCatalogo) {
+        stateService.setCatalogoContexto(jid, [...(Array.isArray(contextoPrevio) ? contextoPrevio : []), { pregunta: t, respuesta: respuestaCatalogo }].slice(-3));
+        return { handled: true, reply: respuestaCatalogo };
+    }
 
     const locDirecta = findLocalidad(t, cfg.localidadesAtendidas || []);
     if (locDirecta) {
@@ -454,6 +458,7 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
     if (tn === '0' || tn === 'cancelar' || tn === 'salir') {
         clearMayoristaFlow(stateService, jid);
         stateService.resetUserState(jid);
+        if (stateService.clearCatalogoContexto) stateService.clearCatalogoContexto(jid);
         return { handled: true, reply: 'Conversacion reiniciada. Escribi tu mensaje para comenzar.' };
     }
 
@@ -524,8 +529,12 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
         if (!looksLikeOrder(t)) {
             const faq = findFaqAnswer(t, cfg.faqs || []);
             if (faq) return { handled: true, reply: faq };
-            const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, nombreBot });
-            if (respuestaCatalogo) return { handled: true, reply: respuestaCatalogo };
+            const contextoPrevio = stateService.getCatalogoContexto(jid);
+            const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, nombreBot, contextoPrevio });
+            if (respuestaCatalogo) {
+                stateService.setCatalogoContexto(jid, [...(Array.isArray(contextoPrevio) ? contextoPrevio : []), { pregunta: t, respuesta: respuestaCatalogo }].slice(-3));
+                return { handled: true, reply: respuestaCatalogo };
+            }
             const tel = getTelefonoDerivacion(cfg, aiCfg);
             let derivado = false;
             if (tel) {

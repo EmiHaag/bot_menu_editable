@@ -23,6 +23,7 @@ class StateService {
         this.cache.del(this._getKey(jid) + ':order');
         this.cache.del(this._getKey(jid) + ':datos');
         this.cache.del(this._getKey(jid) + ':menu_listado');
+        this.cache.del(this._getKey(jid) + ':catalogo');
     }
 
     addItemToOrder(jid, item) {
@@ -186,6 +187,18 @@ class StateService {
 
     clearMayoristaFlow(jid) {
         this.cache.del(this._getKey(jid) + ':mayorista_flow');
+    }
+
+    setCatalogoContexto(jid, turnos) {
+        this.cache.set(this._getKey(jid) + ':catalogo', turnos, 3600);
+    }
+
+    getCatalogoContexto(jid) {
+        return this.cache.get(this._getKey(jid) + ':catalogo') || [];
+    }
+
+    clearCatalogoContexto(jid) {
+        this.cache.del(this._getKey(jid) + ':catalogo');
     }
 
     // ─── Flujo de turnos (Gestor de Turnos / Google Calendar) ───
