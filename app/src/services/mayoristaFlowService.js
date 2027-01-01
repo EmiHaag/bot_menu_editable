@@ -16,7 +16,7 @@ function norm(s) {
 
 function isAffirmative(text) {
     const n = norm(text);
-    return /^(si|sii|sip|dale|ok|okay|bueno|de una|confirmo|confirmar|acepto|va|listo|perfecto|obvio)$/.test(n);
+    return /^(si|sii|sip|dale|ok|okay|bueno|de una|confirmo|confirmar|confirmado|acepto|va|listo|perfecto|obvio|correcto|claro|claro que si|esta bien|bueno dale|dale bueno|si bueno|bueno si|si dale|dale si|va bien|listo dale|perfecto dale|asi es|es asi|si correcto|correcto dale|de una dale)$/.test(n);
 }
 function isNegative(text) {
     const n = norm(text);
@@ -563,11 +563,14 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
             return { handled: true, reply: derivado ? (cfg.mensajeFinal || 'Ya derivamos tu pedido y lo estamos revisando para que este todo bien.') : ERROR_DERIVACION };
         }
         if (decision === 'change') {
+            if (!looksLikeCorrection(t) && !looksLikeOrder(t)) {
+                return { handled: true, reply: cfg.mensajeDudaConfirmacion || '¿Lo confirmo asi? Responde SI para confirmar, o escribime que queres cambiar.' };
+            }
             const resumen = await buildOrderSummary(t);
             flow.resumenPedido = resumen;
             flow.pedidoTextoOriginal = t;
             setMayoristaFlow(stateService, jid, flow);
-            const msg = fmt(cfg.mensajeResumenConfirmacion || 'Este es tu pedido:\n{resumen}\n\nÂ¿Lo confirmas? Responde SI para confirmar, o escribime que queres cambiar.', { resumen });
+            const msg = fmt(cfg.mensajeResumenConfirmacion || 'Este es tu pedido:\n{resumen}\n\n¿Lo confirmas? Responde SI para confirmar, o escribime que queres cambiar.', { resumen, nombre: (flow.datos && flow.datos.nombre) || '' });
             return { handled: true, reply: msg };
         }
         return { handled: true, reply: cfg.mensajeDudaConfirmacion || 'Â¿Lo confirmo asi? Responde SI para confirmar, o escribime que queres cambiar.' };
