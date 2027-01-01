@@ -136,6 +136,8 @@ function esMensajeNoCatalogo(text, cfg) {
     if (/^(si|sii|sip|dale|ok|okay|bueno|de una|confirmo|confirmar|confirmado|acepto|va|listo|perfecto|obvio|correcto|claro|claro que si|esta bien|bueno dale|dale bueno|si bueno|bueno si|si dale|dale si|va bien|listo dale|perfecto dale|asi es|es asi|si correcto|correcto dale|de una dale)$/.test(n)) return true;
     if (/^(no|nop|no gracias|negativo|ahora no|no quiero)$/.test(n)) return true;
     if (/^(hola|buenas|buen dia|buenas tardes|buenas noches|hey|hi|que tal|como estas|todo bien|gracias|muchas gracias|muy bien|chau|adios)(\s|$)/.test(n)) return true;
+    if (/^(soy de|estoy en|vivo en|me queda|en|desde|de)\s+/.test(n) && n.length <= 45) return true;
+    if (/(localidad|reparto|donde estan|ubicacion|envio|envios|via cargo)/.test(n) && n.length <= 60) return true;
     const locs = Array.isArray(cfg && cfg.localidadesAtendidas) ? cfg.localidadesAtendidas : [];
     for (const l of locs) {
         const nl = norm((l && (l.nombre || l.localidad)) || '');
@@ -164,12 +166,11 @@ async function responderDesdeCatalogo({ text, cfg, nombreBot }) {
             model: 'gpt-4o-mini',
             temperature: 0.2,
             max_tokens: 320,
-            timeout: 20000,
             messages: [
                 { role: 'system', content: system },
                 { role: 'user', content: `CATALOGO:\n${contexto}\n\nPREGUNTAS FRECUENTES:\n${faqTexto}\n\nPREGUNTA DEL CLIENTE: ${text}` }
             ]
-        });
+        }, { timeout: 20000 });
         const reply = completion.choices && completion.choices[0] && completion.choices[0].message && completion.choices[0].message.content;
         if (!reply) return null;
         const limpio = String(reply).trim();
