@@ -2,6 +2,7 @@
 const { getBotConfig } = require('./botConfigService');
 const orderService = require('./orderService');
 const pdfCatalogService = require('./pdfCatalogService');
+const jevMayoristaService = require('./jevMayoristaService');
 
 let client = null;
 function getClient() {
@@ -372,6 +373,20 @@ async function iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, sta
     return { handled: true, reply: fmt(cfg.mensajePedirDatosAtendida || 'Decime tu nombre para continuar.', { nombreBot, localidad: loc.nombre }) };
 }
 
+function guardarTurnoCatalogo(stateService, jid, contextoPrevio, pregunta, respuesta) {
+    stateService.setCatalogoContexto(jid, [...(Array.isArray(contextoPrevio) ? contextoPrevio : []), { pregunta, respuesta }].slice(-3));
+}
+
+function intentDesdeRutaJev(ruta, text, cfg) {
+    if (ruta === 'LOCALIDAD') {
+        const locMencionada = extractLocalidadMencionada(text) || norm(text).replace(/^(soy de|estoy en|vivo en|me queda|en)\s+/, '');
+        return { accion: 'otro', localidad: null, localidadMencionada: locMencionada || null };
+    }
+    if (ruta === 'VENTA') return { accion: 'venta', localidad: null, localidadMencionada: extractLocalidadMencionada(text) || null };
+    if (ruta === 'CHARLA') return { accion: 'saludo', localidad: null, localidadMencionada: null };
+    return null;
+}
+
 async function handleMensajeSinDisparador({ sock, jid, text, pushName, idCliente, stateService, cfg, aiCfg, menuController }) {
     const nombreBot = cfg.nombreBot || 'Jimena';
     const t = String(text || '').trim();
@@ -381,10 +396,13 @@ async function handleMensajeSinDisparador({ sock, jid, text, pushName, idCliente
     if (faqMatch) return { handled: true, reply: faqMatch };
 
     const contextoPrevio = stateService.getCatalogoContexto(jid);
-    const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, nombreBot, contextoPrevio });
-    if (respuestaCatalogo) {
-        stateService.setCatalogoContexto(jid, [...(Array.isArray(contextoPrevio) ? contextoPrevio : []), { pregunta: t, respuesta: respuestaCatalogo }].slice(-3));
-        return { handled: true, reply: respuestaCatalogo };
+    const rutaJev = await jevMayoristaService.decidirRuta({ text: t, flowStep: 'sin_flow', cfg, contextoPrevio });
+    if (!rutaJev || rutaJev.ruta === 'CATALOGO') {
+        const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, nombreBot, contextoPrevio });
+        if (respuestaCatalogo) {
+            guardarTurnoCatalogo(stateService, jid, contextoPrevio, t, respuestaCatalogo);
+            return { handled: true, reply: respuestaCatalogo };
+        }
     }
 
     const locDirecta = findLocalidad(t, cfg.localidadesAtendidas || []);
@@ -393,7 +411,7 @@ async function handleMensajeSinDisparador({ sock, jid, text, pushName, idCliente
         return await iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, stateService, flow, loc: locDirecta, nombreBot });
     }
 
-    const intent = await clasificarIntencion(t, cfg);
+    const intent = intentDesdeRutaJev(rutaJev && rutaJev.ruta, t, cfg) || await clasificarIntencion(t, cfg);
 
     if (intent.accion === 'faq' && intent.indice_faq) {
         const faq = (Array.isArray(cfg.faqs) ? cfg.faqs : [])[intent.indice_faq - 1];
@@ -530,10 +548,13 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
             const faq = findFaqAnswer(t, cfg.faqs || []);
             if (faq) return { handled: true, reply: faq };
             const contextoPrevio = stateService.getCatalogoContexto(jid);
-            const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, nombreBot, contextoPrevio });
-            if (respuestaCatalogo) {
-                stateService.setCatalogoContexto(jid, [...(Array.isArray(contextoPrevio) ? contextoPrevio : []), { pregunta: t, respuesta: respuestaCatalogo }].slice(-3));
-                return { handled: true, reply: respuestaCatalogo };
+            const rutaJev = await jevMayoristaService.decidirRuta({ text: t, flowStep: 'tomando_pedido', cfg, contextoPrevio });
+            if (!rutaJev || rutaJev.ruta !== 'DERIVAR') {
+                const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, nombreBot, contextoPrevio });
+                if (respuestaCatalogo) {
+                    guardarTurnoCatalogo(stateService, jid, contextoPrevio, t, respuestaCatalogo);
+                    return { handled: true, reply: respuestaCatalogo };
+                }
             }
             const tel = getTelefonoDerivacion(cfg, aiCfg);
             let derivado = false;
@@ -558,7 +579,12 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
     }
 
     if (flow.step === 'esperando_confirmacion') {
-        const decision = await classifyConfirmation(t, flow.resumenPedido || '');
+        let decision = null;
+        if (!isAffirmative(t) && !isNegative(t)) {
+            const decisionJev = await jevMayoristaService.decidirConfirmacion({ text: t, resumen: flow.resumenPedido || '' });
+            if (decisionJev) decision = decisionJev.decision;
+        }
+        if (!decision) decision = await classifyConfirmation(t, flow.resumenPedido || '');
         if (decision === 'confirm') {
             const resumen = flow.resumenPedido || flow.pedidoTextoOriginal || t;
             await guardarPedido(stateService, idCliente, jid, flow, resumen);
