@@ -126,15 +126,32 @@ function armarContextoCatalogo(cfg) {
     return partes.join('\n\n');
 }
 
-function esConsultaCatalogo(text) {
-    const n = String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    return /(precio|precios|lista|producto|productos|stock|cuesta|cuanto|costo|marca|sabor|tamanio|tamano|pack|bidon|bulto|pallet|disponible|catalogo|articulo|valor|hay\s+\w+)/.test(n);
+function norm(s) {
+    return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-async function responderDesdeCatalogo({ text, cfg, aiCfg, nombreBot }) {
+function esMensajeNoCatalogo(text, cfg) {
+    const n = norm(text);
+    if (!n || n.length < 3) return true;
+    if (/^(si|sii|sip|dale|ok|okay|bueno|de una|confirmo|confirmar|confirmado|acepto|va|listo|perfecto|obvio|correcto|claro|claro que si|esta bien|bueno dale|dale bueno|si bueno|bueno si|si dale|dale si|va bien|listo dale|perfecto dale|asi es|es asi|si correcto|correcto dale|de una dale)$/.test(n)) return true;
+    if (/^(no|nop|no gracias|negativo|ahora no|no quiero)$/.test(n)) return true;
+    if (/^(hola|buenas|buen dia|buenas tardes|buenas noches|hey|hi|que tal|como estas|todo bien|gracias|muchas gracias|muy bien|chau|adios)(\s|$)/.test(n)) return true;
+    const locs = Array.isArray(cfg && cfg.localidadesAtendidas) ? cfg.localidadesAtendidas : [];
+    for (const l of locs) {
+        const nl = norm((l && (l.nombre || l.localidad)) || '');
+        if (!nl) continue;
+        if (n === nl) return true;
+        const prefijo = n.match(/^(soy de|estoy en|vivo en|me queda|en)\s+/);
+        if (prefijo && n.slice(prefijo[0].length) === nl) return true;
+    }
+    return false;
+}
+
+async function responderDesdeCatalogo({ text, cfg, nombreBot }) {
     if (cfg && cfg.catalogoRespuestaHabilitada === false) return null;
+    if (esMensajeNoCatalogo(text, cfg)) return null;
     const contexto = armarContextoCatalogo(cfg);
-    if (!contexto || !esConsultaCatalogo(text)) return null;
+    if (!contexto) return null;
     const api = getClient();
     if (!api) return null;
 
@@ -154,7 +171,10 @@ async function responderDesdeCatalogo({ text, cfg, aiCfg, nombreBot }) {
             ]
         });
         const reply = completion.choices && completion.choices[0] && completion.choices[0].message && completion.choices[0].message.content;
-        return reply ? String(reply).trim() : null;
+        if (!reply) return null;
+        const limpio = String(reply).trim();
+        if (norm(limpio).startsWith('no tengo ese dato en el catalogo')) return null;
+        return limpio;
     } catch (e) {
         console.error('[PdfCatalogService] Error respondiendo desde catalogo:', e.message);
         return null;
@@ -177,7 +197,7 @@ module.exports = {
     sincronizarCatalogo,
     reprocesarPdfDesdeDrive,
     armarContextoCatalogo,
-    esConsultaCatalogo,
+    esMensajeNoCatalogo,
     responderDesdeCatalogo,
     sanitizarArchivosParaDashboard,
     PREVIEW_CARACTERES

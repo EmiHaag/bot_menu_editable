@@ -380,6 +380,9 @@ async function handleMensajeSinDisparador({ sock, jid, text, pushName, idCliente
     const faqMatch = findFaqAnswer(t, cfg.faqs || []);
     if (faqMatch) return { handled: true, reply: faqMatch };
 
+    const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, nombreBot });
+    if (respuestaCatalogo) return { handled: true, reply: respuestaCatalogo };
+
     const locDirecta = findLocalidad(t, cfg.localidadesAtendidas || []);
     if (locDirecta) {
         const flow = { step: 'esperando_localidad', startedAt: Date.now() };
@@ -396,9 +399,6 @@ async function handleMensajeSinDisparador({ sock, jid, text, pushName, idCliente
         const faqPorIa = findFaqAnswer(t, cfg.faqs || []);
         if (faqPorIa) return { handled: true, reply: faqPorIa };
     }
-
-    const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, aiCfg, nombreBot });
-    if (respuestaCatalogo) return { handled: true, reply: respuestaCatalogo };
 
     const locMencionada = intent.localidad || intent.localidadMencionada || extractLocalidadMencionada(t);
     if (locMencionada) {
@@ -524,7 +524,7 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
         if (!looksLikeOrder(t)) {
             const faq = findFaqAnswer(t, cfg.faqs || []);
             if (faq) return { handled: true, reply: faq };
-            const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, aiCfg, nombreBot });
+            const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, nombreBot });
             if (respuestaCatalogo) return { handled: true, reply: respuestaCatalogo };
             const tel = getTelefonoDerivacion(cfg, aiCfg);
             let derivado = false;
