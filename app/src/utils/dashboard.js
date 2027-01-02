@@ -1326,7 +1326,7 @@ class Dashboard {
                         const fotos = mayorista_config.archivos.filter(a => a && a.tipo !== 'pdf').slice(0, 10);
                         const pdfs = mayorista_config.archivos.filter(a => a && a.tipo === 'pdf').slice(0, 5).map(a => {
                             const previo = a && a.driveFileId ? basePorId.get(a.driveFileId) : null;
-                            return previo && previo.textoExtraido ? { ...a, textoExtraido: previo.textoExtraido } : a;
+                            return previo && previo.textoExtraido ? { ...a, textoExtraido: previo.textoExtraido, ...(previo.filasCatalogo ? { filasCatalogo: previo.filasCatalogo } : {}) } : a;
                         });
                         incoming.archivos = [...fotos, ...pdfs];
                     } else if (Object.prototype.hasOwnProperty.call(mayorista_config, 'archivos')) {

@@ -31,6 +31,9 @@ function looksLikeCorrection(text) {
 function looksLikeOrder(text) {
     const n = norm(text);
     if (!n) return false;
+    const esPreguntaCatalogo = /(cuanto|cuesta|vale|precio|de que|tamaño|medida|capacidad|peso|tenes|tiene|hay|stock|disponib|marca|presentacion|como es|que es|cual es)/;
+    const verboPedido = /(quiero|necesito|pedido|llevo|encargo|mandame|pone|poneme|agrega|agregar|dame|pasame|anota)/;
+    if (esPreguntaCatalogo.test(n) && !verboPedido.test(n)) return false;
     if (/\d/.test(n)) return true;
     return /(quiero|necesito|pedido|llevo|encargo|mandame|pone|poneme|kilo|litro|unidad|unidades|bidon|bidones|jabon|detergente|cloro|suavizante|lavandina|ace|premium|pino)/i.test(text);
 }
@@ -373,8 +376,10 @@ async function iniciarConLocalidadAtendida({ sock, jid, cfg, menuController, sta
     return { handled: true, reply: fmt(cfg.mensajePedirDatosAtendida || 'Decime tu nombre para continuar.', { nombreBot, localidad: loc.nombre }) };
 }
 
-function guardarTurnoCatalogo(stateService, jid, contextoPrevio, pregunta, respuesta) {
-    stateService.setCatalogoContexto(jid, [...(Array.isArray(contextoPrevio) ? contextoPrevio : []), { pregunta, respuesta }].slice(-3));
+function guardarTurnoCatalogo(stateService, jid, contextoPrevio, pregunta, respuesta, producto) {
+    const turno = { pregunta, respuesta };
+    if (producto) turno.producto = producto;
+    stateService.setCatalogoContexto(jid, [...(Array.isArray(contextoPrevio) ? contextoPrevio : []), turno].slice(-3));
 }
 
 function intentDesdeRutaJev(ruta, text, cfg) {
@@ -396,12 +401,21 @@ async function handleMensajeSinDisparador({ sock, jid, text, pushName, idCliente
     if (faqMatch) return { handled: true, reply: faqMatch };
 
     const contextoPrevio = stateService.getCatalogoContexto(jid);
+    const matchCatalogoPrevio = await pdfCatalogService.matchDeterministaCatalogo({ text: t, cfg, contextoPrevio });
+    if (matchCatalogoPrevio) {
+        const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogoConImagen({ text: t, cfg, nombreBot, contextoPrevio, sock, jid });
+        if (respuestaCatalogo && respuestaCatalogo.texto) {
+            guardarTurnoCatalogo(stateService, jid, contextoPrevio, t, respuestaCatalogo.texto, respuestaCatalogo.producto);
+            return { handled: true, reply: respuestaCatalogo.texto, silentReply: !!respuestaCatalogo.sent };
+        }
+    }
+
     const rutaJev = await jevMayoristaService.decidirRuta({ text: t, flowStep: 'sin_flow', cfg, contextoPrevio });
     if (!rutaJev || rutaJev.ruta === 'CATALOGO') {
-        const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, nombreBot, contextoPrevio });
-        if (respuestaCatalogo) {
-            guardarTurnoCatalogo(stateService, jid, contextoPrevio, t, respuestaCatalogo);
-            return { handled: true, reply: respuestaCatalogo };
+        const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogoConImagen({ text: t, cfg, nombreBot, contextoPrevio, sock, jid });
+        if (respuestaCatalogo && respuestaCatalogo.texto) {
+            guardarTurnoCatalogo(stateService, jid, contextoPrevio, t, respuestaCatalogo.texto, respuestaCatalogo.producto);
+            return { handled: true, reply: respuestaCatalogo.texto, silentReply: !!respuestaCatalogo.sent };
         }
     }
 
@@ -548,12 +562,20 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
             const faq = findFaqAnswer(t, cfg.faqs || []);
             if (faq) return { handled: true, reply: faq };
             const contextoPrevio = stateService.getCatalogoContexto(jid);
+            const matchCatalogoPrevio = await pdfCatalogService.matchDeterministaCatalogo({ text: t, cfg, contextoPrevio });
+            if (matchCatalogoPrevio) {
+                const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogoConImagen({ text: t, cfg, nombreBot, contextoPrevio, sock, jid });
+                if (respuestaCatalogo && respuestaCatalogo.texto) {
+                    guardarTurnoCatalogo(stateService, jid, contextoPrevio, t, respuestaCatalogo.texto, respuestaCatalogo.producto);
+                    return { handled: true, reply: respuestaCatalogo.texto, silentReply: !!respuestaCatalogo.sent };
+                }
+            }
             const rutaJev = await jevMayoristaService.decidirRuta({ text: t, flowStep: 'tomando_pedido', cfg, contextoPrevio });
             if (!rutaJev || rutaJev.ruta !== 'DERIVAR') {
-                const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogo({ text: t, cfg, nombreBot, contextoPrevio });
-                if (respuestaCatalogo) {
-                    guardarTurnoCatalogo(stateService, jid, contextoPrevio, t, respuestaCatalogo);
-                    return { handled: true, reply: respuestaCatalogo };
+                const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogoConImagen({ text: t, cfg, nombreBot, contextoPrevio, sock, jid });
+                if (respuestaCatalogo && respuestaCatalogo.texto) {
+                    guardarTurnoCatalogo(stateService, jid, contextoPrevio, t, respuestaCatalogo.texto, respuestaCatalogo.producto);
+                    return { handled: true, reply: respuestaCatalogo.texto, silentReply: !!respuestaCatalogo.sent };
                 }
             }
             const tel = getTelefonoDerivacion(cfg, aiCfg);

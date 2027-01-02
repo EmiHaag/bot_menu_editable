@@ -1334,7 +1334,7 @@ async function startBot(botConfig, forceStart = false) {
                                 }).catch(() => ({ handled: false }));
                                 try {
                                     if (resMay && resMay.handled) {
-                                        if (resMay.reply) {
+                                        if (resMay.reply && !resMay.silentReply) {
                                             await mayoristaFlowService.refreshMayoristaTyping(sock, jid);
                                             await sock.sendMessage(jid, { text: resMay.reply }).catch(() => {});
                                         }
