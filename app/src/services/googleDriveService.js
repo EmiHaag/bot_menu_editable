@@ -230,6 +230,11 @@ class GoogleDriveService extends GoogleAuthBase {
         return `https://lh3.googleusercontent.com/d/${fileId}`;
     }
 
+    getPdfViewUrl(fileId) {
+        if (!fileId) return '';
+        return `https://drive.google.com/file/d/${fileId}/view?usp=sharing`;
+    }
+
     /**
      * Obtiene (o crea) la carpeta de imágenes de un cliente dentro de la carpeta raíz 'img'.
      * Estructura: /img/{idCliente}

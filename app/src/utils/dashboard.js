@@ -188,7 +188,7 @@ class Dashboard {
                             mimeType: isPdf ? 'application/pdf' : 'image/jpeg',
                             parentFolderId: folderId
                         });
-                        let item = { url: subida.url, driveFileId: subida.fileId, nombre: file.originalname || filename, tipo: isPdf ? 'pdf' : 'foto', mimeType: isPdf ? 'application/pdf' : 'image/jpeg' };
+                        let item = { url: isPdf ? GoogleDriveService.getPdfViewUrl(subida.fileId) : subida.url, driveFileId: subida.fileId, nombre: file.originalname || filename, tipo: isPdf ? 'pdf' : 'foto', mimeType: isPdf ? 'application/pdf' : 'image/jpeg' };
                         if (isPdf) {
                             const extraccion = await pdfCatalogService.extraerTextoPdf(buffer);
                             item = pdfCatalogService.aplicarExtraccion(item, extraccion);
@@ -3752,6 +3752,15 @@ ${helpGuideHTML}
                                     estado.style.cssText = 'font-size:11px; margin-bottom:6px; color:' + (a.estadoExtraccion === 'ok' ? '#047857' : '#b45309') + ';';
                                     div.appendChild(estado);
                                     const id = getMayDriveId(a);
+                                    if (id) {
+                                        const abrir = document.createElement('a');
+                                        abrir.href = 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view?usp=sharing';
+                                        abrir.target = '_blank';
+                                        abrir.rel = 'noopener noreferrer';
+                                        abrir.textContent = 'Abrir PDF';
+                                        abrir.style.cssText = 'display:inline-block; font-size:11px; padding:3px 6px; margin:2px; cursor:pointer; border:1px solid #fde68a; background:#fffbeb; border-radius:4px; text-decoration:none; color:#92400e;';
+                                        div.appendChild(abrir);
+                                    }
                                     const ver = document.createElement('button');
                                     ver.type = 'button';
                                     ver.textContent = 'Ver extraído';
