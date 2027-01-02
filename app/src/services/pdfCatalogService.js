@@ -289,7 +289,10 @@ const STOPWORDS_CATALOGO = new Set([
     'stock', 'disponible', 'disponibilidad', 'producto', 'productos', 'catalogo', 'lista', 'quiero',
     'necesito', 'pedido', 'dame', 'pasame', 'mandame', 'llevo', 'eso', 'este', 'esta', 'ese', 'esa',
     'tamaño', 'medida', 'capacidad', 'peso', 'marca', 'presentacion', 'formato', 'volumen', 'nuevo', 'nueva',
-    'litro', 'litros', 'lts', 'lts.', 'kilo', 'kilos', 'kg', 'kgs', 'grs', 'gramos', 'unidad', 'unidades', 'cm', 'mts'
+    'litro', 'litros', 'lts', 'lts.', 'kilo', 'kilos', 'kg', 'kgs', 'grs', 'gramos', 'unidad', 'unidades', 'cm', 'mts',
+    'suma', 'sumame', 'sumala', 'sumalo', 'sumar', 'agrega', 'agregame', 'agregala', 'agregalo', 'agregar',
+    'anota', 'anotame', 'anotala', 'anotalo', 'pone', 'poneme', 'ponela', 'ponelo', 'mete', 'meteme', 'metele',
+    'inclui', 'incluye', 'aniade', 'anadime', 'ok', 'dale', 'si', 'al', 'del', 'lo', 'la', 'el'
 ]);
 
 const cacheImagenes = new Map();

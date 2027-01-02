@@ -399,6 +399,132 @@ function guardarTurnoCatalogo(stateService, jid, contextoPrevio, pregunta, respu
     stateService.setCatalogoContexto(jid, [...(Array.isArray(contextoPrevio) ? contextoPrevio : []), turno].slice(-3));
 }
 
+function esAgregarAlPedido(text) {
+    const n = norm(text);
+    return /\b(suma|sumame|sumala|sumalo|sumar|agrega|agregame|agregala|agregalo|agregar|anota|anotame|anotala|anotalo|pone|poneme|ponela|ponelo|mete|meteme|metele|inclui|incluye|aniade|anadime)\b/.test(n);
+}
+
+function extraerCantidadAgregada(text) {
+    const n = norm(text);
+    let m = n.match(/\b(\d{1,3})\s*(?:x|unidades?|cajas?|docenas?|bolsas?|botellas?|bidones?|baldes?|potes?|tarros?)\b/);
+    if (m) return Math.max(1, Math.min(999, Number(m[1])));
+    m = n.match(/^(?:ok|dale|si)?\s*(?:suma|sumame|sumala|sumalo|agrega|agregame|agregala|agregalo|anota|anotame|pone|poneme)\s+(?:me\s+)?(\d{1,3})\s+/);
+    if (m) return Math.max(1, Math.min(999, Number(m[1])));
+    return 1;
+}
+
+function formatearItem(item) {
+    const cantidad = item.cantidad || 1;
+    const codigo = item.codigo ? ` (código ${item.codigo})` : '';
+    const precio = item.precio && item.precio !== '#N/A' ? ` a ${String(item.precio).replace(/\s+/g, ' ').trim()}` : '';
+    return `${cantidad} x ${item.descripcion}${codigo}${precio}`;
+}
+
+function formatearListaPedido(items) {
+    return (Array.isArray(items) ? items : []).map(i => `- ${i.texto || formatearItem(i)}`).join('\n');
+}
+
+function agregarItemAlPedido(flow, item) {
+    const items = Array.isArray(flow.items) ? [...flow.items] : [];
+    const existente = items.find(i => norm(i.descripcion) === norm(item.descripcion) && String(i.codigo || '') === String(item.codigo || ''));
+    const agregado = item.texto || formatearItem(item);
+    if (existente) {
+        existente.cantidad = (existente.cantidad || 1) + (item.cantidad || 1);
+        existente.texto = formatearItem(existente);
+    } else {
+        items.push({ ...item, cantidad: item.cantidad || 1, texto: agregado });
+    }
+    flow.items = items;
+    return { items, agregado };
+}
+
+function replyAgregado({ agregado, items }) {
+    const lista = formatearListaPedido(items);
+    return `Listo, sumé ${agregado} a tu pedido.\n\nTu pedido hasta ahora:\n${lista}\n\n¿Queres sumar algo más? Si ya está completo, responde SI para confirmar.`;
+}
+
+async function intentarAgregarAlPedido({ t, cfg, stateService, jid, flow, sock, forzar }) {
+    if (!forzar && !esAgregarAlPedido(t)) return null;
+    const contextoPrevio = stateService.getCatalogoContexto(jid);
+    const match = await pdfCatalogService.matchDeterministaCatalogo({ text: t, cfg, contextoPrevio });
+    if (!match) return null;
+    const cantidad = extraerCantidadAgregada(t);
+    const { items, agregado } = agregarItemAlPedido(flow, {
+        descripcion: match.fila.descripcion,
+        codigo: match.fila.codigo,
+        precio: match.fila.precio,
+        cantidad
+    });
+    const reply = replyAgregado({ agregado, items });
+    guardarTurnoCatalogo(stateService, jid, contextoPrevio, t, reply, match.fila.descripcion);
+    setMayoristaFlow(stateService, jid, flow);
+    return { handled: true, reply };
+}
+
+function replyIndecisionEnPedido({ cfg, flow }) {
+    if (Array.isArray(flow.items) && flow.items.length) {
+        return { handled: true, reply: `Tu pedido hasta ahora:\n${formatearListaPedido(flow.items)}\n\n¿Queres sumar algo más? Si ya está completo, responde SI para confirmar.` };
+    }
+    return { handled: true, reply: fmt(cfg.mensajePedirPedido || 'Escribime tu pedido en un mensaje.', { nombre_cliente: (flow.datos && flow.datos.nombre) || '', nombre: (flow.datos && flow.datos.nombre) || '' }) };
+}
+
+async function derivarConsultaSinMatch({ sock, jid, idCliente, pushName, cfg, aiCfg, flow, t }) {
+    const tel = getTelefonoDerivacion(cfg, aiCfg);
+    let derivado = false;
+    if (tel) {
+        try {
+            const jidV = tel.includes('@') ? tel : `${tel}@s.whatsapp.net`;
+            await sock.sendMessage(jidV, { text: `Consulta mayorista sin match FAQ\nNegocio: ${idCliente}\nCliente: ${pushName || (flow.datos && flow.datos.nombre) || '-'}\nTelefono: ${String(jid).split('@')[0]}\nMensaje: ${t}` });
+            derivado = true;
+        } catch (e) { console.error('[MayoristaFlow] Error derivando consulta:', e.message); }
+    } else {
+        console.error('[MayoristaFlow] Derivacion omitida: no hay telefono configurado');
+    }
+    return { handled: true, reply: derivado ? (cfg.mensajeFaqNoMatchDerivacion || 'Te voy a derivar con una persona de nuestro equipo para ayudarte.') : ERROR_DERIVACION };
+}
+
+async function responderCatalogoEnPedido({ sock, jid, cfg, nombreBot, stateService, t, permitirRutaJev }) {
+    const faq = findFaqAnswer(t, cfg.faqs || []);
+    if (faq) return { handled: true, reply: faq };
+    const contextoPrevio = stateService.getCatalogoContexto(jid);
+    const responder = async () => {
+        const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogoConImagen({ text: t, cfg, nombreBot, contextoPrevio, sock, jid });
+        if (respuestaCatalogo && respuestaCatalogo.texto) {
+            guardarTurnoCatalogo(stateService, jid, contextoPrevio, t, respuestaCatalogo.texto, respuestaCatalogo.producto);
+            return { handled: true, reply: respuestaCatalogo.texto, silentReply: !!respuestaCatalogo.sent };
+        }
+        return null;
+    };
+    const matchCatalogoPrevio = await pdfCatalogService.matchDeterministaCatalogo({ text: t, cfg, contextoPrevio });
+    if (matchCatalogoPrevio) {
+        const respuesta = await responder();
+        if (respuesta) return respuesta;
+    }
+    if (permitirRutaJev) {
+        const rutaJev = await jevMayoristaService.decidirRuta({ text: t, flowStep: 'tomando_pedido', cfg, contextoPrevio });
+        if (rutaJev && rutaJev.ruta === 'DERIVAR') return null;
+    }
+    return await responder();
+}
+
+async function confirmarPedidoFinal({ sock, jid, pushName, idCliente, stateService, cfg, aiCfg, flow, resumen }) {
+    await guardarPedido(stateService, idCliente, jid, flow, resumen);
+    const derivado = await notifyDerivacion(sock, cfg, aiCfg, {
+        nombre: (flow.datos && flow.datos.nombre) || pushName || '',
+        telefono: String(jid || '').split('@')[0],
+        localidad: (flow.datos && flow.datos.localidad) || flow.localidad || '',
+        dni: (flow.datos && flow.datos.dni) || '',
+        codigoPostal: (flow.datos && flow.datos.codigoPostal) || '',
+        direccion: (flow.datos && flow.datos.direccion) || '',
+        viaCargo: !!flow.viaCargo,
+        pedido: resumen
+    });
+    clearMayoristaFlow(stateService, jid);
+    stateService.resetUserState(jid);
+    stateService.setSilencioAsesor(jid, 6 * 60 * 60);
+    return { handled: true, reply: derivado ? (cfg.mensajeFinal || 'Ya derivamos tu pedido y lo estamos revisando para que este todo bien.') : ERROR_DERIVACION };
+}
+
 function intentDesdeRutaJev(ruta, text, cfg) {
     if (ruta === 'LOCALIDAD') {
         const locMencionada = extractLocalidadMencionada(text) || norm(text).replace(/^(soy de|estoy en|vivo en|me queda|en)\s+/, '');
@@ -575,46 +701,49 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
     }
 
     if (flow.step === 'tomando_pedido') {
+        const argsConsulta = { sock, jid, cfg, nombreBot, stateService, t };
+        const argsDerivacion = { sock, jid, idCliente, pushName, cfg, aiCfg, flow, t };
+        const contextoPrevio = stateService.getCatalogoContexto(jid);
+        const accionJev = await jevMayoristaService.decidirAccionPedido({ text: t, flowStep: 'tomando_pedido', items: flow.items, contextoPrevio, cfg });
+        if (accionJev) {
+            if (accionJev.accion === 'cerrar') {
+                if (Array.isArray(flow.items) && flow.items.length) {
+                    return await confirmarPedidoFinal({ sock, jid, pushName, idCliente, stateService, cfg, aiCfg, flow, resumen: formatearListaPedido(flow.items) });
+                }
+                return replyIndecisionEnPedido({ cfg, flow });
+            }
+            if (accionJev.accion === 'agregar') {
+                const agregado = await intentarAgregarAlPedido({ t, cfg, stateService, jid, flow, sock, forzar: true });
+                if (agregado) return agregado;
+            } else if (accionJev.accion === 'indecision') {
+                return replyIndecisionEnPedido({ cfg, flow });
+            } else if (accionJev.accion === 'derivar') {
+                return await derivarConsultaSinMatch(argsDerivacion);
+            }
+            const sinPedido = await responderCatalogoEnPedido({ ...argsConsulta, permitirRutaJev: false });
+            return sinPedido || await derivarConsultaSinMatch(argsDerivacion);
+        }
+        const agregado = await intentarAgregarAlPedido({ t, cfg, stateService, jid, flow, sock });
+        if (agregado) return agregado;
+        if (isAffirmative(t) && Array.isArray(flow.items) && flow.items.length) {
+            return await confirmarPedidoFinal({ sock, jid, pushName, idCliente, stateService, cfg, aiCfg, flow, resumen: formatearListaPedido(flow.items) });
+        }
         let resumen = null;
         if (looksLikeOrder(t)) {
             const candidato = await buildOrderSummary(t);
             if (!resumenPedidoInvalido(candidato, t)) resumen = candidato;
         }
         if (!resumen) {
-            if (esIndecision(t)) {
-                return { handled: true, reply: fmt(cfg.mensajePedirPedido || 'Escribime tu pedido en un mensaje.', { nombre_cliente: (flow.datos && flow.datos.nombre) || '', nombre: (flow.datos && flow.datos.nombre) || '' }) };
-            }
-            const faq = findFaqAnswer(t, cfg.faqs || []);
-            if (faq) return { handled: true, reply: faq };
-            const contextoPrevio = stateService.getCatalogoContexto(jid);
-            const matchCatalogoPrevio = await pdfCatalogService.matchDeterministaCatalogo({ text: t, cfg, contextoPrevio });
-            if (matchCatalogoPrevio) {
-                const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogoConImagen({ text: t, cfg, nombreBot, contextoPrevio, sock, jid });
-                if (respuestaCatalogo && respuestaCatalogo.texto) {
-                    guardarTurnoCatalogo(stateService, jid, contextoPrevio, t, respuestaCatalogo.texto, respuestaCatalogo.producto);
-                    return { handled: true, reply: respuestaCatalogo.texto, silentReply: !!respuestaCatalogo.sent };
-                }
-            }
-            const rutaJev = await jevMayoristaService.decidirRuta({ text: t, flowStep: 'tomando_pedido', cfg, contextoPrevio });
-            if (!rutaJev || rutaJev.ruta !== 'DERIVAR') {
-                const respuestaCatalogo = await pdfCatalogService.responderDesdeCatalogoConImagen({ text: t, cfg, nombreBot, contextoPrevio, sock, jid });
-                if (respuestaCatalogo && respuestaCatalogo.texto) {
-                    guardarTurnoCatalogo(stateService, jid, contextoPrevio, t, respuestaCatalogo.texto, respuestaCatalogo.producto);
-                    return { handled: true, reply: respuestaCatalogo.texto, silentReply: !!respuestaCatalogo.sent };
-                }
-            }
-            const tel = getTelefonoDerivacion(cfg, aiCfg);
-            let derivado = false;
-            if (tel) {
-                try {
-                    const jidV = tel.includes('@') ? tel : `${tel}@s.whatsapp.net`;
-                    await sock.sendMessage(jidV, { text: `Consulta mayorista sin match FAQ\nNegocio: ${idCliente}\nCliente: ${pushName || (flow.datos && flow.datos.nombre) || '-'}\nTelefono: ${String(jid).split('@')[0]}\nMensaje: ${t}` });
-                    derivado = true;
-                } catch (e) { console.error('[MayoristaFlow] Error derivando consulta:', e.message); }
-            } else {
-                console.error('[MayoristaFlow] Derivacion omitida: no hay telefono configurado');
-            }
-            return { handled: true, reply: derivado ? (cfg.mensajeFaqNoMatchDerivacion || 'Te voy a derivar con una persona de nuestro equipo para ayudarte.') : ERROR_DERIVACION };
+            if (esIndecision(t)) return replyIndecisionEnPedido({ cfg, flow });
+            const sinPedido = await responderCatalogoEnPedido({ ...argsConsulta, permitirRutaJev: true });
+            if (sinPedido) return sinPedido;
+            return await derivarConsultaSinMatch(argsDerivacion);
+        }
+        if (Array.isArray(flow.items) && flow.items.length) {
+            const { items, agregado } = agregarItemAlPedido(flow, { descripcion: resumen, texto: resumen, cantidad: 1 });
+            const reply = replyAgregado({ agregado: resumen, items });
+            setMayoristaFlow(stateService, jid, flow);
+            return { handled: true, reply };
         }
         flow.step = 'esperando_confirmacion';
         flow.resumenPedido = resumen;
@@ -630,27 +759,30 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
             const decisionJev = await jevMayoristaService.decidirConfirmacion({ text: t, resumen: flow.resumenPedido || '' });
             if (decisionJev) decision = decisionJev.decision;
         }
+        if (decision === 'add') {
+            const agregado = await intentarAgregarAlPedido({ t, cfg, stateService, jid, flow, sock, forzar: true });
+            if (agregado) {
+                flow.resumenPedido = formatearListaPedido(flow.items);
+                flow.pedidoTextoOriginal = [flow.pedidoTextoOriginal, t].filter(Boolean).join(' | ');
+                setMayoristaFlow(stateService, jid, flow);
+                return agregado;
+            }
+            decision = null;
+        }
+        const agregado = await intentarAgregarAlPedido({ t, cfg, stateService, jid, flow, sock });
+        if (agregado) {
+            flow.resumenPedido = formatearListaPedido(flow.items);
+            flow.pedidoTextoOriginal = [flow.pedidoTextoOriginal, t].filter(Boolean).join(' | ');
+            setMayoristaFlow(stateService, jid, flow);
+            return agregado;
+        }
         if (!decision) decision = await classifyConfirmation(t, flow.resumenPedido || '');
         if (decision === 'confirm') {
             const resumen = flow.resumenPedido || flow.pedidoTextoOriginal || t;
             if (resumenPedidoInvalido(resumen, flow.pedidoTextoOriginal || t)) {
                 return { handled: true, reply: cfg.mensajeDudaConfirmacion || '¿Lo confirmo asi? Responde SI para confirmar, o escribime que queres cambiar.' };
             }
-            await guardarPedido(stateService, idCliente, jid, flow, resumen);
-            const derivado = await notifyDerivacion(sock, cfg, aiCfg, {
-                nombre: (flow.datos && flow.datos.nombre) || pushName || '',
-                telefono: String(jid || '').split('@')[0],
-                localidad: (flow.datos && flow.datos.localidad) || flow.localidad || '',
-                dni: (flow.datos && flow.datos.dni) || '',
-                codigoPostal: (flow.datos && flow.datos.codigoPostal) || '',
-                direccion: (flow.datos && flow.datos.direccion) || '',
-                viaCargo: !!flow.viaCargo,
-                pedido: resumen
-            });
-            clearMayoristaFlow(stateService, jid);
-            stateService.resetUserState(jid);
-            stateService.setSilencioAsesor(jid, 6 * 60 * 60);
-            return { handled: true, reply: derivado ? (cfg.mensajeFinal || 'Ya derivamos tu pedido y lo estamos revisando para que este todo bien.') : ERROR_DERIVACION };
+            return await confirmarPedidoFinal({ sock, jid, pushName, idCliente, stateService, cfg, aiCfg, flow, resumen });
         }
         if (decision === 'change') {
             if (!looksLikeCorrection(t) && !looksLikeOrder(t)) {
@@ -659,6 +791,13 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
             const resumenCandidato = await buildOrderSummary(t);
             if (resumenPedidoInvalido(resumenCandidato, t)) {
                 return { handled: true, reply: cfg.mensajeDudaConfirmacion || '¿Lo confirmo asi? Responde SI para confirmar, o escribime que queres cambiar.' };
+            }
+            if (Array.isArray(flow.items) && flow.items.length) {
+                const { items } = agregarItemAlPedido(flow, { descripcion: resumenCandidato, texto: resumenCandidato, cantidad: 1 });
+                flow.resumenPedido = formatearListaPedido(items);
+                flow.pedidoTextoOriginal = [flow.pedidoTextoOriginal, t].filter(Boolean).join(' | ');
+                setMayoristaFlow(stateService, jid, flow);
+                return { handled: true, reply: replyAgregado({ agregado: resumenCandidato, items }) };
             }
             const resumen = resumenCandidato;
             flow.resumenPedido = resumen;
