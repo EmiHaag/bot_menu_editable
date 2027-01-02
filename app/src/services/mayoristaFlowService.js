@@ -28,14 +28,31 @@ function looksLikeCorrection(text) {
     const n = norm(text);
     return /(cambia|cambiar|agrega|agregar|saca|sacar|quita|quitar|mejor|en vez|en lugar|pero|mas|menos|otro|otra)/.test(n);
 }
+function esIndecision(text) {
+    const n = norm(text);
+    return /^(no se|nose|no sabr|mm+|eh+|um+|nada|ninguno|ninguna|ningun|espera|esperame|un momento|que|como|cual|donde|por que|para que|ayuda|ayudame|no entiendo|no entendi|repete|repeti|disculpa|perdon|ok|dale|hola|buenas|gracias|si|no)\b/.test(n);
+}
+
 function looksLikeOrder(text) {
     const n = norm(text);
     if (!n) return false;
+    if (esIndecision(text)) return false;
     const esPreguntaCatalogo = /(cuanto|cuesta|vale|precio|de que|tamaño|medida|capacidad|peso|tenes|tiene|hay|stock|disponib|marca|presentacion|como es|que es|cual es)/;
     const verboPedido = /(quiero|necesito|pedido|llevo|encargo|mandame|pone|poneme|agrega|agregar|dame|pasame|anota)/;
     if (esPreguntaCatalogo.test(n) && !verboPedido.test(n)) return false;
-    if (/\d/.test(n)) return true;
-    return /(quiero|necesito|pedido|llevo|encargo|mandame|pone|poneme|kilo|litro|unidad|unidades|bidon|bidones|jabon|detergente|cloro|suavizante|lavandina|ace|premium|pino)/i.test(text);
+    if (/\?/.test(text) && !verboPedido.test(n)) return false;
+    const tieneCantidad = /\b\d+([.,]\d+)?\b/.test(n);
+    const tieneProducto = /(litro|lts|kilo|kg|bidon|balde|unidad|unidades|caja|docena|botella|paquete|bolsa|grs|gramo|tarro|tacho|pote|tubo|rollo|saco|garrafa|damajuana|agua|destilada|jabon|detergente|cloro|suavizante|lavandina|ace|pino|premium|desengrasante|limpiador|escoba|trapo|papel|servilleta|toalla)/.test(n);
+    if (tieneCantidad && tieneProducto) return true;
+    return verboPedido.test(n) && n.length > 8;
+}
+
+function resumenPedidoInvalido(resumen, original) {
+    const r = norm(resumen);
+    if (!r) return true;
+    if (/(no se ha proporcionado|no incluye un pedido|no hay pedido|sin pedido|proporciona|detalles del pedido|no especific|mensaje no incluye|informacion sobre el pedido|no se pued|no puedo identificar)/.test(r)) return true;
+    if (!/\d/.test(r) && !/(quiero|necesito|llevo|pedido|agrega|agregar|mas|menos)/.test(r)) return true;
+    return false;
 }
 
 function fmt(text, vars) {
@@ -558,7 +575,15 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
     }
 
     if (flow.step === 'tomando_pedido') {
-        if (!looksLikeOrder(t)) {
+        let resumen = null;
+        if (looksLikeOrder(t)) {
+            const candidato = await buildOrderSummary(t);
+            if (!resumenPedidoInvalido(candidato, t)) resumen = candidato;
+        }
+        if (!resumen) {
+            if (esIndecision(t)) {
+                return { handled: true, reply: fmt(cfg.mensajePedirPedido || 'Escribime tu pedido en un mensaje.', { nombre_cliente: (flow.datos && flow.datos.nombre) || '', nombre: (flow.datos && flow.datos.nombre) || '' }) };
+            }
             const faq = findFaqAnswer(t, cfg.faqs || []);
             if (faq) return { handled: true, reply: faq };
             const contextoPrevio = stateService.getCatalogoContexto(jid);
@@ -591,7 +616,6 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
             }
             return { handled: true, reply: derivado ? (cfg.mensajeFaqNoMatchDerivacion || 'Te voy a derivar con una persona de nuestro equipo para ayudarte.') : ERROR_DERIVACION };
         }
-        const resumen = await buildOrderSummary(t);
         flow.step = 'esperando_confirmacion';
         flow.resumenPedido = resumen;
         flow.pedidoTextoOriginal = t;
@@ -609,6 +633,9 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
         if (!decision) decision = await classifyConfirmation(t, flow.resumenPedido || '');
         if (decision === 'confirm') {
             const resumen = flow.resumenPedido || flow.pedidoTextoOriginal || t;
+            if (resumenPedidoInvalido(resumen, flow.pedidoTextoOriginal || t)) {
+                return { handled: true, reply: cfg.mensajeDudaConfirmacion || '¿Lo confirmo asi? Responde SI para confirmar, o escribime que queres cambiar.' };
+            }
             await guardarPedido(stateService, idCliente, jid, flow, resumen);
             const derivado = await notifyDerivacion(sock, cfg, aiCfg, {
                 nombre: (flow.datos && flow.datos.nombre) || pushName || '',
@@ -629,7 +656,11 @@ async function handleMayoristaMessage({ sock, jid, text, pushName, idCliente, st
             if (!looksLikeCorrection(t) && !looksLikeOrder(t)) {
                 return { handled: true, reply: cfg.mensajeDudaConfirmacion || '¿Lo confirmo asi? Responde SI para confirmar, o escribime que queres cambiar.' };
             }
-            const resumen = await buildOrderSummary(t);
+            const resumenCandidato = await buildOrderSummary(t);
+            if (resumenPedidoInvalido(resumenCandidato, t)) {
+                return { handled: true, reply: cfg.mensajeDudaConfirmacion || '¿Lo confirmo asi? Responde SI para confirmar, o escribime que queres cambiar.' };
+            }
+            const resumen = resumenCandidato;
             flow.resumenPedido = resumen;
             flow.pedidoTextoOriginal = t;
             setMayoristaFlow(stateService, jid, flow);
