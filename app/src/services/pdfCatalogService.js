@@ -207,16 +207,26 @@ async function reprocesarPdfDesdeDrive(driveFileId) {
     return extraerTextoPdf(buffer);
 }
 
+function formatearFilaContexto(fila) {
+    const precio = fila.precio && fila.precio !== '#N/A' ? ` a ${String(fila.precio).replace(/\s+/g, ' ').trim()}` : '';
+    const codigo = fila.codigo ? ` (código ${fila.codigo})` : '';
+    const stock = fila.stock ? ` Stock: ${fila.stock}.` : '';
+    return `${fila.descripcion || ''}${codigo}${precio}.${stock}`;
+}
+
 function armarContextoCatalogo(cfg) {
     const archivos = cfg && Array.isArray(cfg.archivos) ? cfg.archivos : [];
     const partes = [];
     let total = 0;
     for (const a of archivos) {
-        if (!a || a.tipo !== 'pdf' || a.estadoExtraccion !== 'ok' || !a.textoExtraido) continue;
+        if (!a || a.tipo !== 'pdf' || a.estadoExtraccion !== 'ok') continue;
+        const filas = Array.isArray(a.filasCatalogo) ? a.filasCatalogo : [];
+        const contenido = filas.length ? filas.map(formatearFilaContexto).join('\n') : a.textoExtraido;
+        if (!contenido) continue;
         const resto = MAX_TEXTO_CONTEXTO - total;
         if (resto <= 0) break;
         const encabezado = `=== CATALOGO: ${nombreArchivoSeguro(a.nombre)} ===\n`;
-        const chunk = (encabezado + a.textoExtraido).slice(0, resto);
+        const chunk = (encabezado + contenido).slice(0, resto);
         partes.push(chunk);
         total += chunk.length;
     }
@@ -259,7 +269,7 @@ async function responderDesdeCatalogo({ text, cfg, nombreBot, contextoPrevio }) 
     const historial = Array.isArray(contextoPrevio) && contextoPrevio.length
         ? contextoPrevio.slice(-3).map(t => `Cliente: ${t && t.pregunta || ''}\nBot: ${t && t.respuesta || ''}`).join('\n\n')
         : '';
-    const system = `Sos el asistente de ventas mayoristas${nombreBot ? ' de ' + nombreBot : ''}. Respondé en español, de forma breve y cercana (máximo 6 líneas), usando EXCLUSIVAMENTE la informacion del CATALOGO y las PREGUNTAS FRECUENTES que te pasan. No inventes ni infieras precios, productos ni stock. Si la pregunta actual es un seguimiento (por ejemplo "cuanto sale?", "y eso?", "cuanto pesa?", "tenes stock?"), interpretala usando la CONVERSACION RECIENTE para identificar el producto. Si el dato no aparece explicitamente, respondé exactamente: "No tengo ese dato en el catalogo, ¿quieres que te derive con una persona de nuestro equipo?"`;
+    const system = `Sos el asistente de ventas mayoristas${nombreBot ? ' de ' + nombreBot : ''}. Respondé en español, de forma breve y cercana (máximo 6 líneas), usando EXCLUSIVAMENTE la informacion del CATALOGO y las PREGUNTAS FRECUENTES que te pasan. No inventes ni infieras precios, productos ni stock. Si la pregunta actual NOMBRA un producto (ej. "trapos?", "trapos de piso?", "tenes balde de 10 litros?"), buscá ese producto en el CATALOGO y NO lo interpretes como un seguimiento del producto anterior. La CONVERSACION RECIENTE solo se usa si la pregunta actual NO nombra ningun producto y es un seguimiento corto (por ejemplo "cuanto sale?", "y eso?", "cuanto pesa?", "tenes stock?"). Si aun asi el dato no aparece explicitamente en el CATALOGO, respondé exactamente: "No tengo ese dato en el catalogo, ¿quieres que te derive con una persona de nuestro equipo?"`;
 
     try {
         const completion = await api.chat.completions.create({
@@ -297,8 +307,15 @@ const STOPWORDS_CATALOGO = new Set([
 
 const cacheImagenes = new Map();
 
+function normalizarTokenProducto(w) {
+    const t = norm(w);
+    return (t.length >= 4 && t.endsWith('s') && !t.endsWith('ss')) ? t.slice(0, -1) : t;
+}
+
 function tokensProducto(text) {
-    return norm(text).split(' ').filter(w => w.length >= 2 && !STOPWORDS_CATALOGO.has(w) && !/^\d+$/.test(w));
+    return norm(text).split(' ')
+        .filter(w => w.length >= 2 && !STOPWORDS_CATALOGO.has(w) && !/^\d+$/.test(w))
+        .map(normalizarTokenProducto);
 }
 
 function extraerTamanos(text) {
